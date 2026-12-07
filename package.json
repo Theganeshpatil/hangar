@@ -1,0 +1,31 @@
+{
+  "name": "hangar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hangar": "./dist/cli/index.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && chmod +x dist/cli/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "chokidar": "^6.0.0",
+    "commander": "^13.1.0",
+    "hono": "^4.13.23",
+    "yaml": "^2.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

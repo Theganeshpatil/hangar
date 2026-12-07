@@ -1,12 +1,13 @@
 ---
 id: T-001
 title: Project scaffold, config registry, and core frontmatter parser
-status: not_started
+status: done
 priority: high
 milestone: "M1: Core & CLI"
 tags: [core, parser, config]
 created: 2026-12-08
 updated: 2026-12-08
+completed: 2026-12-08
 ---
 
 ## Goal & Context
@@ -27,13 +28,14 @@ Establish the TypeScript + Node 24 project skeleton and shared core library that
 
 ## Acceptance Criteria
 
-- [ ] `config.json` reads/writes cleanly under a custom `HANGAR_HOME` temp directory without touching the real `~/.hangar/`.
-- [ ] `updateFrontmatter()` and `writeMarkdownFile()` mutate targeted keys/content while preserving formatting, and throw `ConflictError` when `expectedHash` mismatches the on-disk file.
-- [ ] `listGeneralDocs(docsPath)` discovers non-task `.md` files recursively while excluding `project.md`, `progress.md`, `tasks/`, `decisions/`, and dotfiles.
-- [ ] `getTaskEditState()` returns `editable`, `soft_locked`, or `archived_readonly` accurately across all task statuses.
-- [ ] `allocateNextTaskId()` returns `T-009` when `T-001`..`T-008` exist across active and archive folders.
-- [ ] Unit tests cover invalid YAML handling, empty archive, ID gaps, `ConflictError` on stale hash, general-doc exclusions, edit-state classification, and atomic write behavior.
+- [x] `config.json` reads/writes cleanly under a custom `HANGAR_HOME` temp directory without touching the real `~/.hangar/`.
+- [x] `updateFrontmatter()` and `writeMarkdownFile()` mutate targeted keys/content while preserving formatting, and throw `ConflictError` when `expectedHash` mismatches the on-disk file.
+- [x] `listGeneralDocs(docsPath)` discovers non-task `.md` files recursively while excluding `project.md`, `progress.md`, `tasks/`, `decisions/`, and dotfiles.
+- [x] `getTaskEditState()` returns `editable`, `soft_locked`, or `archived_readonly` accurately across all task statuses.
+- [x] `allocateNextTaskId()` returns `T-009` when `T-001`..`T-008` exist across active and archive folders.
+- [x] Unit tests cover invalid YAML handling, empty archive, ID gaps, `ConflictError` on stale hash, general-doc exclusions, edit-state classification, and atomic write behavior.
 
 ## Implementation Notes
 
-<!-- Filled when task is completed -->
+- Initialized TypeScript + Node 24 ESM scaffold (`package.json`, `tsconfig.json`, `tsconfig.build.json`, `vitest.config.ts`, `.gitignore`) with `zod` (`^3.24.2`) and `yaml` (`^2.7.0`, YAML 1.2 `core` schema + `flowCollectionPadding: false`).
+- Implemented `src/core/` (`errors.ts`, `schemas.ts`, `atomic.ts`, `config.ts`, `frontmatter.ts`, `tasks.ts`, `docs.ts`, `index.ts`) and unit suites under `tests/core/` (`21` initial tests; expanded to `28` total tests in `T-002`).
