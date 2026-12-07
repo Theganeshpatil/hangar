@@ -839,4 +839,103 @@ describe('Central Hub HTTP server, watcher & Git indexer', () => {
       'delta',
     ]);
   });
+
+  it('initializes new projects via POST /api/projects/init and broadcasts projects:changed', async () => {
+    running = await startHubServer({
+      port: 0,
+      configOptions: { hangarHome },
+      debounceMs: 30,
+      gitPollIntervalMs: 0,
+    });
+
+    sse = new SseTestClient();
+    await sse.connect(`${running.url}/api/events`);
+    await sse.waitFor((ev) => ev.event === 'connected');
+
+    const repoEpsilon = path.join(rootDir, 'epsilon');
+    await fs.mkdir(repoEpsilon, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], {
+      cwd: repoEpsilon,
+      stdio: 'ignore',
+    });
+
+    const initRes = await fetch(`${running.url}/api/projects/init`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        path: repoEpsilon,
+        mode: 'shadow-symlink',
+        name: 'Epsilon App',
+      }),
+    });
+    expect(initRes.status).toBe(201);
+    const initPayload = (await initRes.json()) as {
+      project: { id: string; name: string; mode: string };
+      created: { symlinkCreated: boolean; gitExcludeUpdated: boolean };
+    };
+    expect(initPayload.project.id).toBe('epsilon');
+    expect(initPayload.project.name).toBe('Epsilon App');
+    expect(initPayload.project.mode).toBe('shadow-symlink');
+    expect(initPayload.created.symlinkCreated).toBe(true);
+    expect(initPayload.created.gitExcludeUpdated).toBe(true);
+
+    const changedEv = await sse.waitFor(
+      (ev) =>
+        ev.event === 'projects:changed' &&
+        Array.isArray(ev.data.projectIds) &&
+        ev.data.projectIds.includes('epsilon'),
+    );
+    expect(changedEv.data.projectIds).toContain('epsilon');
+  });
+
+  it('serves static SPA assets, client-route fallback, JSON 404 for unknown /api/*, and blocks traversal', async () => {
+    const uiDistDir = path.join(rootDir, 'ui-dist');
+    await fs.mkdir(path.join(uiDistDir, 'assets'), { recursive: true });
+    await fs.writeFile(
+      path.join(uiDistDir, 'index.html'),
+      '<!doctype html><html><body><div id="root">SPA</div></body></html>',
+    );
+    await fs.writeFile(
+      path.join(uiDistDir, 'assets', 'app-123.js'),
+      'console.log("hangar");',
+    );
+
+    running = await startHubServer({
+      port: 0,
+      configOptions: { hangarHome },
+      debounceMs: 30,
+      gitPollIntervalMs: 0,
+      uiDistDir,
+    });
+
+    const rootRes = await fetch(`${running.url}/`);
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.headers.get('content-type')).toContain('text/html');
+    expect(await rootRes.text()).toContain('<div id="root">SPA</div>');
+
+    const assetRes = await fetch(`${running.url}/assets/app-123.js`);
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get('content-type')).toContain(
+      'application/javascript',
+    );
+    expect(assetRes.headers.get('cache-control')).toContain('immutable');
+    expect(await assetRes.text()).toContain('console.log("hangar")');
+
+    const spaRouteRes = await fetch(`${running.url}/projects/alpha?tab=board`);
+    expect(spaRouteRes.status).toBe(200);
+    expect(spaRouteRes.headers.get('content-type')).toContain('text/html');
+    expect(await spaRouteRes.text()).toContain('<div id="root">SPA</div>');
+
+    const missingApiRes = await fetch(`${running.url}/api/does-not-exist`);
+    expect(missingApiRes.status).toBe(404);
+    expect(missingApiRes.headers.get('content-type')).toContain(
+      'application/json',
+    );
+    const missingApiJson = (await missingApiRes.json()) as { code: string };
+    expect(missingApiJson.code).toBe('NOT_FOUND');
+
+    const port = (running.server.address() as AddressInfo).port;
+    const traversalRes = await rawHttpGet(port, '/assets/../../package.json');
+    expect(traversalRes.status).toBe(403);
+  });
 });

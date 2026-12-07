@@ -1,0 +1,72 @@
+import { Layers } from 'lucide-react';
+import type { SseConnectionState } from '../hooks/useHubEvents';
+import { ThemeToggle } from './ThemeToggle';
+
+interface AppHeaderProps {
+  projectName?: string;
+  sseState: SseConnectionState;
+  onNavigateHome: () => void;
+}
+
+export function AppHeader({
+  projectName,
+  sseState,
+  onNavigateHome,
+}: AppHeaderProps) {
+  const sseLabel =
+    sseState === 'live'
+      ? 'Live'
+      : sseState === 'connecting'
+        ? 'Connecting'
+        : 'Reconnecting';
+
+  const sseDotColor =
+    sseState === 'live'
+      ? 'bg-[var(--success-fg)]'
+      : sseState === 'connecting'
+        ? 'bg-[var(--warning-fg)]'
+        : 'bg-[var(--danger-fg)]';
+
+  return (
+    <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={onNavigateHome}
+            className="inline-flex items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold tracking-tight text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+          >
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-text)]">
+              <Layers className="h-3.5 w-3.5" />
+            </span>
+            <span>Hangar</span>
+          </button>
+          {projectName ? (
+            <>
+              <span className="text-[var(--text-muted)]" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate text-sm font-medium text-[var(--text-secondary)]">
+                {projectName}
+              </span>
+            </>
+          ) : null}
+        </nav>
+
+        <div className="flex items-center gap-2.5">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]"
+            title={`SSE event stream: ${sseLabel}`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${sseDotColor}`}
+              aria-hidden="true"
+            />
+            <span>{sseLabel}</span>
+          </span>
+          <ThemeToggle />
+        </div>
+      </div>
+    </header>
+  );
+}

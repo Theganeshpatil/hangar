@@ -1,5 +1,6 @@
 # Progress Log
 
+- **2026-12-08** — (`T-005`) Implemented React+Vite+Tailwind Fleet Dashboard, Kanban/Table workspace, Docs tree, live SSE updates, and Hub SPA/init support
 - **2026-12-08** — (`T-004`) Implemented Central Hub Hono server on 127.0.0.1, canonical chokidar watcher + config hot-reload, in-memory ProjectIndex, read-only GitStatusReader, REST/SSE API with expectedHash 409 & realpath 403 guards, and hangar ui CLI.
 - **2026-12-08** — (`T-003`) Packaged <60-line Antigravity hangar skill, global rule template, install guide, and contract tests.
 - **2026-12-08** — (`T-002`) Implemented in-repo, shadow, and shadow-symlink storage modes and core hangar CLI commands with integration tests.

@@ -1,0 +1,354 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --bg-canvas: light-dark(#f8f9fb, #0c0d10);
+  --bg-surface: light-dark(#ffffff, #14161b);
+  --bg-subtle: light-dark(#f1f3f6, #1b1e25);
+  --bg-hover: light-dark(#e9ecf2, #232731);
+  --bg-column: light-dark(#f3f4f7, #111318);
+
+  --border-subtle: light-dark(#e4e7ec, #232733);
+  --border-strong: light-dark(#cfd5e0, #343a4b);
+
+  --text-primary: light-dark(#111827, #f3f4f6);
+  --text-secondary: light-dark(#4b5563, #a1a8b8);
+  --text-muted: light-dark(#6b7280, #767e91);
+
+  --accent: light-dark(#4f46e5, #818cf8);
+  --accent-hover: light-dark(#4338ca, #6366f1);
+  --accent-soft: light-dark(#eef2ff, #1e223b);
+  --accent-text: light-dark(#ffffff, #0b0d14);
+
+  --success-fg: light-dark(#15803d, #4ade80);
+  --success-bg: light-dark(#dcfce7, #112a1c);
+  --warning-fg: light-dark(#b45309, #fbbf24);
+  --warning-bg: light-dark(#fef3c7, #2b2110);
+  --danger-fg: light-dark(#b91c1c, #f87171);
+  --danger-bg: light-dark(#fee2e2, #2c1317);
+  --info-fg: light-dark(#1d4ed8, #60a5fa);
+  --info-bg: light-dark(#dbeafe, #13213a);
+
+  --scrollbar-track: light-dark(#f1f3f6, #14161b);
+  --scrollbar-thumb: light-dark(#c5cbd6, #353b4a);
+
+  accent-color: var(--accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+html,
+body {
+  min-height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Oxygen,
+    Ubuntu, Cantarell, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Native modal dialog best practices (scroll containment & backdrop) */
+dialog.hangar-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.35);
+  max-inline-size: min(92vw, 680px);
+  max-block-size: min(90vh, 840px);
+  width: 100%;
+  overflow: hidden;
+}
+
+dialog.hangar-dialog[data-size="wide"] {
+  max-inline-size: min(94vw, 860px);
+}
+
+dialog.hangar-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.hangar-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.hangar-dialog::backdrop {
+  background: rgb(9 11 16 / 0.56);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Theme toggle icon visibility driven by CSS without JS state mismatch */
+.theme-icon-sun,
+.theme-icon-moon {
+  display: none;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-sun {
+  display: inline-flex;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) .theme-icon-moon {
+  display: inline-flex;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light dark"]) {
+  .theme-icon-moon {
+    display: inline-flex;
+  }
+  @media (prefers-color-scheme: dark) {
+    .theme-icon-moon {
+      display: none;
+    }
+    .theme-icon-sun {
+      display: inline-flex;
+    }
+  }
+}
+
+/* Responsive data table wrapper */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background-color: var(--bg-surface);
+}
+
+.hangar-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 0.875rem;
+}
+
+.hangar-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: var(--bg-subtle);
+}
+
+.hangar-table th {
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.hangar-table td {
+  padding: 0.65rem 0.875rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.hangar-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.hangar-table tbody tr:hover {
+  background-color: var(--bg-subtle);
+}
+
+@container (width < 640px) {
+  .hangar-table.responsive-stack,
+  .hangar-table.responsive-stack thead,
+  .hangar-table.responsive-stack tbody,
+  .hangar-table.responsive-stack tr,
+  .hangar-table.responsive-stack th,
+  .hangar-table.responsive-stack td {
+    display: block;
+  }
+
+  .hangar-table.responsive-stack thead {
+    display: none;
+  }
+
+  .hangar-table.responsive-stack tbody tr {
+    margin: 0.75rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 0.5rem 0.75rem;
+    background-color: var(--bg-surface);
+  }
+
+  .hangar-table.responsive-stack td {
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.4rem 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .hangar-table.responsive-stack td:last-child {
+    border-bottom: none;
+  }
+
+  .hangar-table.responsive-stack td[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+}
+
+/* Markdown prose rendering */
+.hangar-prose {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.hangar-prose > *:first-child {
+  margin-top: 0;
+}
+
+.hangar-prose h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 1.25rem 0 0.75rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.hangar-prose h2 {
+  font-size: 1.1875rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.hangar-prose h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 1rem 0 0.4rem;
+}
+
+.hangar-prose p {
+  margin: 0.65rem 0;
+}
+
+.hangar-prose ul,
+.hangar-prose ol {
+  margin: 0.6rem 0;
+  padding-left: 1.4rem;
+}
+
+.hangar-prose ul {
+  list-style: disc;
+}
+
+.hangar-prose ol {
+  list-style: decimal;
+}
+
+.hangar-prose li {
+  margin: 0.25rem 0;
+}
+
+.hangar-prose li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.1rem;
+}
+
+.hangar-prose input[type="checkbox"] {
+  margin-right: 0.45rem;
+  vertical-align: middle;
+}
+
+.hangar-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hangar-prose code {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 0.1rem 0.35rem;
+}
+
+.hangar-prose pre {
+  margin: 0.85rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-subtle);
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.hangar-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+.hangar-prose blockquote {
+  margin: 0.8rem 0;
+  padding: 0.25rem 0 0.25rem 0.9rem;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.hangar-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0;
+  font-size: 0.875rem;
+}
+
+.hangar-prose th,
+.hangar-prose td {
+  border: 1px solid var(--border-subtle);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+}
+
+.hangar-prose th {
+  background-color: var(--bg-subtle);
+  font-weight: 600;
+}
+
+.hangar-prose hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1.25rem 0;
+}
+
+.hangar-prose img {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  margin: 0.75rem 0;
+}

@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getRequestListener } from '@hono/node-server';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -44,7 +46,7 @@ import {
   TaskStatusSchema,
   type ProjectEntry,
 } from '../core/schemas.js';
-import { importProject } from '../core/storage.js';
+import { importProject, initProject } from '../core/storage.js';
 import { EventBus } from './events.js';
 import { GitStatusReader, type GitStatus } from './git.js';
 import { HubIndex, type ProjectIndex } from './indexer.js';
@@ -74,6 +76,13 @@ const ImportProjectBodySchema = z.object({
   name: z.string().min(1).optional(),
   mode: StorageModeSchema.optional(),
   docsPath: z.string().min(1).optional(),
+});
+
+const InitProjectBodySchema = z.object({
+  path: z.string().min(1),
+  mode: StorageModeSchema.optional(),
+  id: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
 });
 
 const CreateTaskBodySchema = z.object({
@@ -120,8 +129,13 @@ export interface HubServiceOptions {
   maxGitConcurrency?: number;
 }
 
+export interface CreateHubAppOptions {
+  uiDistDir?: string;
+}
+
 export interface StartHubServerOptions extends HubServiceOptions {
   port?: number;
+  uiDistDir?: string;
 }
 
 export interface RunningHubServer {
@@ -418,11 +432,50 @@ async function parseJsonBody<T>(
   return schema.parse(raw);
 }
 
+const STATIC_MIME_BY_EXT: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function resolveDefaultUiDistDir(): string {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(currentDir, '../ui'),
+    path.resolve(currentDir, '../../dist/ui'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(path.join(candidate, 'index.html'))) {
+      return candidate;
+    }
+  }
+  return candidates[0]!;
+}
+
 /**
  * Builds the Hono REST + SSE application for the Hangar Central Hub.
  */
-export function createHubApp(hub: HubService): Hono {
+export function createHubApp(
+  hub: HubService,
+  options?: CreateHubAppOptions,
+): Hono {
   const app = new Hono();
+  const uiDistDir = options?.uiDistDir
+    ? path.resolve(options.uiDistDir)
+    : resolveDefaultUiDistDir();
 
   app.use('*', async (c, next) => {
     if (
@@ -491,13 +544,6 @@ export function createHubApp(hub: HubService): Hono {
     );
   });
 
-  app.get('/', (c) => {
-    const projectCount = hub.index.listSummaries().length;
-    return c.html(
-      `<!doctype html><html><head><meta charset="utf-8"><title>Hangar Hub</title></head><body><h1>Hangar Central Hub</h1><p>API running on 127.0.0.1 (${projectCount} project(s) indexed). Web UI arrives in T-005.</p></body></html>`,
-    );
-  });
-
   app.get('/api/health', (c) => {
     return c.json({
       ok: true,
@@ -522,6 +568,19 @@ export function createHubApp(hub: HubService): Hono {
     await hub.reloadConfig();
     const summary = hub.index.getSummary(imported.id);
     return c.json({ project: summary }, 201);
+  });
+
+  app.post('/api/projects/init', async (c) => {
+    const body = await parseJsonBody(c, InitProjectBodySchema);
+    const result = await initProject(body.path, {
+      mode: body.mode,
+      id: body.id,
+      name: body.name,
+      configOptions: hub.configOptions,
+    });
+    await hub.reloadConfig();
+    const summary = hub.index.getSummary(result.project.id);
+    return c.json({ project: summary, created: result.created }, 201);
   });
 
   app.get('/api/projects/:id', (c) => {
@@ -971,6 +1030,86 @@ export function createHubApp(hub: HubService): Hono {
     });
   });
 
+  app.all('/api/*', (c) => {
+    return c.json({ error: 'API route not found.', code: 'NOT_FOUND' }, 404);
+  });
+
+  app.on(['GET', 'HEAD'], '*', async (c) => {
+    const isHead = c.req.method === 'HEAD';
+    const indexFallbackHtml = (): Response => {
+      const projectCount = hub.index.listSummaries().length;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>Hangar Hub</title></head><body><h1>Hangar Central Hub</h1><p>API running on 127.0.0.1 (${projectCount} project(s) indexed). Build the Web UI with <code>npm run build:ui</code>.</p></body></html>`;
+      return new Response(isHead ? null : html, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    };
+
+    let hasUiBundle = false;
+    try {
+      const indexStat = await fs.stat(path.join(uiDistDir, 'index.html'));
+      hasUiBundle = indexStat.isFile();
+    } catch {
+      hasUiBundle = false;
+    }
+
+    if (!hasUiBundle) {
+      return indexFallbackHtml();
+    }
+
+    const rawRelative = c.req.path.replace(/^\/+/, '').replace(/\/+$/, '');
+    if (rawRelative.length > 0) {
+      const safeFilePath = await resolveSafePath(uiDistDir, rawRelative, {
+        allowMissing: true,
+      });
+      try {
+        const stat = await fs.stat(safeFilePath);
+        if (stat.isFile()) {
+          const ext = path.extname(safeFilePath).toLowerCase();
+          const mimeType =
+            STATIC_MIME_BY_EXT[ext] ?? 'application/octet-stream';
+          const cacheControl = rawRelative.startsWith('assets/')
+            ? 'public, max-age=31536000, immutable'
+            : ext === '.html'
+              ? 'no-cache'
+              : 'private, max-age=300';
+          const bytes = isHead ? null : await fs.readFile(safeFilePath);
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              'Content-Type': mimeType,
+              'Cache-Control': cacheControl,
+              'X-Content-Type-Options': 'nosniff',
+            },
+          });
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw err;
+        }
+      }
+
+      if (rawRelative.startsWith('assets/')) {
+        return c.json({ error: 'Asset not found.', code: 'NOT_FOUND' }, 404);
+      }
+    }
+
+    const safeIndexPath = await resolveSafePath(uiDistDir, 'index.html');
+    const htmlBytes = isHead ? null : await fs.readFile(safeIndexPath);
+    return new Response(htmlBytes, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
+
   return app;
 }
 
@@ -987,7 +1126,7 @@ export async function startHubServer(
   const hub = new HubService(options);
   await hub.start();
 
-  const app = createHubApp(hub);
+  const app = createHubApp(hub, { uiDistDir: options?.uiDistDir });
   const requestListener = getRequestListener(app.fetch);
 
   const server = http.createServer((req, res) => {
