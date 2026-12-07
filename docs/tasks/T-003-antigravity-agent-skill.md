@@ -20,6 +20,7 @@ Create a minimal Antigravity skill (`SKILL.md`) and global rule template so codi
   - Discovering open tasks via `hangar list` (or reading frontmatter in `docs/tasks/` / `.hangar/tasks/`).
   - Guardrail: never start `not_started` tasks unless explicitly requested by the user.
   - Implementing a requested task by reading **only** that task's `.md` file.
+  - Sparse-spec refinement: if `## Implementation Details` or `## Acceptance Criteria` are missing, rough, or leave open design decisions, inspect the codebase, propose a concrete plan + acceptance criteria (asking quick clarifying questions if needed), and write the approved details back into `T-NNN.md` before setting `status: in_progress` and coding.
   - Closing out synchronously after verification: fill `## Implementation Notes` via `edit_file`, then run `hangar done T-NNN --note "..."`.
 - Provide an example Antigravity user rule snippet showing how Hangar replaces heavy Notion sync rules.
 
@@ -27,6 +28,7 @@ Create a minimal Antigravity skill (`SKILL.md`) and global rule template so codi
 
 - [ ] `SKILL.md` is under 60 lines and clearly covers both `in-repo` (`docs/`) and `shadow-symlink` (`.hangar/`) paths.
 - [ ] Explicitly forbids starting unrequested backlog tasks or spawning background sync subagents.
+- [ ] Defines the refine-before-implement step for sparse tasks (propose & persist `## Implementation Details` + `## Acceptance Criteria` before flipping to `in_progress`).
 - [ ] Documented install instructions place the skill cleanly into `~/.gemini/config/skills/hangar/SKILL.md` (or plugin path).
 
 ## Implementation Notes
