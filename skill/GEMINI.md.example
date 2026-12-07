@@ -1,0 +1,9 @@
+# Project & Task Tracking (Hangar)
+
+For any repository using Hangar (`docs/tasks/`, `.hangar/tasks/`, or when a `T-NNN` task / `hangar` is referenced):
+
+- **Use the `hangar` skill synchronously** in the main thread while prompt cache is hot. Do **not** spawn background sync subagents or call Notion / external tracker MCP tools for Hangar-tracked repos.
+- **No unsolicited backlog work:** Never start `not_started` tasks unless explicitly requested.
+- **Minimal reads:** Discover tasks via `hangar list` (frontmatter only) and read only the single `T-NNN-*.md` file you are asked to work on.
+- **Refine sparse specs first:** If `## Implementation Details` or `## Acceptance Criteria` are missing, rough, or ambiguous, inspect the codebase, propose a concrete plan + acceptance criteria, get approval, and write them into `T-NNN-*.md` before setting `status: in_progress` and coding.
+- **Synchronous closeout:** After verification succeeds, check off `- [x]` criteria and fill `## Implementation Notes` via `edit_file`, then run `hangar done T-NNN --note "<verified summary>"`.

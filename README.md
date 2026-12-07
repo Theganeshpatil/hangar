@@ -30,3 +30,4 @@ Hangar splits into two clean layers:
 | [docs/progress.md](docs/progress.md) | Append-only dated engineering milestone log |
 | [docs/tasks/](docs/tasks/) | Active MVP tasks (`T-001` through `T-008`) tracked inside Hangar's own contract |
 | [docs/decisions/](docs/decisions/) | Architecture Decision Records (`ADR-001` through `ADR-003`) |
+| [skill/README.md](skill/README.md) | Antigravity agent skill (`skill/hangar/SKILL.md`) and global rule template (`skill/GEMINI.md.example`) |
