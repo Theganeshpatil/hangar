@@ -1,8 +1,13 @@
 import { useState, type DragEvent } from 'react';
-import type { IndexedTask, TaskStatus } from '../types/hub';
+import type {
+  HandoffProjectContext,
+  IndexedTask,
+  TaskStatus,
+} from '../types/hub';
 import { TaskCard } from './TaskCard';
 
 interface KanbanBoardProps {
+  project: HandoffProjectContext;
   tasks: IndexedTask[];
   unlockedTaskIds: ReadonlySet<string>;
   busyTaskIds: ReadonlySet<string>;
@@ -40,6 +45,7 @@ const COLUMNS: Array<{
 ];
 
 export function KanbanBoard({
+  project,
   tasks,
   unlockedTaskIds,
   busyTaskIds,
@@ -140,6 +146,7 @@ export function KanbanBoard({
                 columnTasks.map((task) => (
                   <TaskCard
                     key={task.id}
+                    project={project}
                     task={task}
                     isUnlocked={unlockedTaskIds.has(task.id)}
                     isBusy={busyTaskIds.has(task.id)}

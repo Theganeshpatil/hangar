@@ -12,6 +12,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../ui/src/App';
 import type { ProjectIndex, ProjectSummary } from '../../ui/src/types/hub';
 
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn(async (_id: string, code: string) => ({
+      svg: `<svg data-testid="mermaid-svg" xmlns="http://www.w3.org/2000/svg"><g><title>${code}</title></g></svg>`,
+    })),
+  },
+}));
+
 class MockEventSource {
   static instances: MockEventSource[] = [];
   private listeners = new Map<string, Array<(ev: MessageEvent) => void>>();
@@ -547,5 +556,858 @@ describe('Hangar Web UI', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /^Board$/i }));
     expect(await screen.findByText('SSE Live Task')).toBeInTheDocument();
+  });
+
+  it('supports task split editor, clipboard image paste, soft-lock unlock, and 409 Conflict reload', async () => {
+    const t001Raw =
+      '---\n' +
+      '# Preserved comment\n' +
+      'id: T-001\n' +
+      'title: First Backlog Task\n' +
+      'status: not_started\n' +
+      'priority: high\n' +
+      'milestone: "M1: Core"\n' +
+      'tags: [core, cli]\n' +
+      'created: 2026-12-08\n' +
+      'updated: 2026-12-08\n' +
+      '---\n' +
+      '\n## Goal & Context\n\nFirst task details.\n';
+
+    const t002Raw =
+      '---\n' +
+      'id: T-002\n' +
+      'title: Agent Working Task\n' +
+      'status: in_progress\n' +
+      'priority: medium\n' +
+      'milestone: "M2: Hub & Web UI"\n' +
+      'tags: [ui]\n' +
+      'created: 2026-12-08\n' +
+      'updated: 2026-12-08\n' +
+      '---\n' +
+      '\n## Goal & Context\n\nSoft-locked body.\n';
+
+    let projectState = makeSampleProjectIndex();
+    const docStore = new Map<string, { content: string; contentHash: string }>([
+      [
+        'tasks/T-001-first-task.md',
+        { content: t001Raw, contentHash: 'hash-t001' },
+      ],
+      [
+        'tasks/T-002-active-agent-task.md',
+        { content: t002Raw, contentHash: 'hash-t002' },
+      ],
+    ]);
+
+    let failNextSaveWith409 = true;
+    const savedPuts: Array<{ url: string; content: string; expectedHash: string | null }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (
+        url === '/api/projects/hangar/assets' &&
+        init?.method === 'POST'
+      ) {
+        const form = init.body as FormData;
+        expect(form.get('docPath')).toBe('tasks/T-001-first-task.md');
+        const uploaded = form.get('file') as File;
+        expect(uploaded.name).toMatch(/^\d{8}-\d{6}-pasted\.png$/);
+        return jsonResponse(
+          {
+            fileName: '20261208-pasted-abc123.png',
+            url: '/api/projects/hangar/assets/20261208-pasted-abc123.png',
+            markdownPath: '../assets/20261208-pasted-abc123.png',
+            relativePath: 'assets/20261208-pasted-abc123.png',
+            sizeBytes: 4,
+            mimeType: 'image/png',
+            contentHash: 'asset-hash-1',
+          },
+          201,
+        );
+      }
+      if (url.startsWith('/api/projects/hangar/docs/')) {
+        const relPath = decodeURIComponent(
+          url.replace('/api/projects/hangar/docs/', ''),
+        );
+        if (!init?.method || init.method === 'GET') {
+          const entry = docStore.get(relPath);
+          return entry
+            ? jsonResponse({ relativePath: relPath, ...entry })
+            : jsonResponse({ error: 'Not found' }, 404);
+        }
+        if (init.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as {
+            content: string;
+            expectedHash: string | null;
+          };
+          savedPuts.push({ url, ...body });
+          if (relPath === 'tasks/T-002-active-agent-task.md' && failNextSaveWith409) {
+            failNextSaveWith409 = false;
+            const diskLatest =
+              '---\n' +
+              'id: T-002\n' +
+              'title: Agent Working Task\n' +
+              'status: in_progress\n' +
+              'priority: medium\n' +
+              'milestone: "M2: Hub & Web UI"\n' +
+              'tags: [ui]\n' +
+              'created: 2026-12-08\n' +
+              'updated: 2026-12-08\n' +
+              '---\n' +
+              '\n## Goal & Context\n\nAgent updated disk content.\n';
+            docStore.set(relPath, {
+              content: diskLatest,
+              contentHash: 'hash-t002-disk-v2',
+            });
+            return jsonResponse(
+              {
+                error: 'File changed on disk',
+                code: 'CONFLICT',
+                expectedHash: body.expectedHash,
+                actualHash: 'hash-t002-disk-v2',
+              },
+              409,
+            );
+          }
+          const newHash = `saved-${Date.now()}`;
+          docStore.set(relPath, { content: body.content, contentHash: newHash });
+          return jsonResponse({
+            relativePath: relPath,
+            contentHash: newHash,
+            created: false,
+          });
+        }
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+
+    // Open T-001 (editable)
+    fireEvent.click(await screen.findByText('First Backlog Task'));
+    const editor = await screen.findByLabelText('Markdown editor for T-001');
+    await waitFor(() => {
+      expect((editor as HTMLTextAreaElement).value).toContain(
+        'First task details.',
+      );
+    });
+
+    // Paste a PNG image into the task editor -> uploads to assets/, inserts ../assets/... and renders <img>
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'image.png', {
+      type: 'image/png',
+    });
+    fireEvent.paste(editor, {
+      clipboardData: {
+        items: [
+          {
+            kind: 'file',
+            type: 'image/png',
+            getAsFile: () => pngFile,
+          },
+        ],
+        files: [pngFile],
+      },
+    });
+
+    await waitFor(() => {
+      expect((editor as HTMLTextAreaElement).value).toContain(
+        '../assets/20261208-pasted-abc123.png',
+      );
+    });
+    const previewPane = screen.getByLabelText('Markdown preview');
+    const previewImg = within(previewPane).getByRole('img');
+    expect(previewImg).toHaveAttribute(
+      'src',
+      '/api/projects/hangar/assets/20261208-pasted-abc123.png',
+    );
+
+    // Save T-001 -> preserves YAML frontmatter comment + pasted image link
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(savedPuts.length).toBe(1);
+    });
+    expect(savedPuts[0]!.content).toContain('# Preserved comment');
+    expect(savedPuts[0]!.content).toContain(
+      '../assets/20261208-pasted-abc123.png',
+    );
+    expect(savedPuts[0]!.expectedHash).toBe('hash-t001');
+
+    // Close T-001 drawer and open soft-locked T-002
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(screen.getByText('Agent Working Task'));
+
+    expect(
+      await screen.findByText(
+        /In progress — send mid-task changes in chat, or unlock to edit/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Markdown editor for T-002'),
+    ).not.toBeInTheDocument();
+
+    // Unlock T-002 -> reveals split editor
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Unlock$/i }));
+    const t002Editor = await screen.findByLabelText(
+      'Markdown editor for T-002',
+    );
+    fireEvent.change(t002Editor, {
+      target: { value: '\n## Goal & Context\n\nMy unsaved draft.\n' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Save$/i }));
+
+    // 409 Conflict shows reload prompt without wiping user's draft
+    expect(
+      await screen.findByText(/Conflict saving T-002/i),
+    ).toBeInTheDocument();
+    expect((t002Editor as HTMLTextAreaElement).value).toContain(
+      'My unsaved draft.',
+    );
+
+    // Click Reload Latest from Disk -> fetches diskLatest
+    fireEvent.click(
+      screen.getByRole('button', { name: /Reload Latest from Disk/i }),
+    );
+    await waitFor(() => {
+      expect((t002Editor as HTMLTextAreaElement).value).toContain(
+        'Agent updated disk content.',
+      );
+    });
+  });
+
+  it('edits project.md, ADRs, and Docs with frontmatter preservation, +New Doc/ADR, Mermaid, and 1-Click Agent Handoff', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const projectRaw =
+      '---\n' +
+      'id: hangar\n' +
+      'name: Hangar\n' +
+      'status: active\n' +
+      'priority: high\n' +
+      'stack: [typescript, react]\n' +
+      'created: 2026-12-08\n' +
+      'updated: 2026-12-08\n' +
+      '---\n' +
+      '\n## Overview\n\nHangar project overview.\n';
+
+    const adrRaw =
+      '---\n' +
+      'id: ADR-001\n' +
+      'title: Filesystem as Database\n' +
+      'status: accepted\n' +
+      'date: 2026-12-08\n' +
+      '---\n' +
+      '\n## Context\n\nKeep state in Markdown.\n';
+
+    let projectState = makeSampleProjectIndex({
+      decisions: [
+        {
+          id: 'ADR-001',
+          fileName: 'ADR-001-filesystem-as-db.md',
+          relativePath: 'decisions/ADR-001-filesystem-as-db.md',
+          contentHash: 'adr-001-hash',
+          data: {
+            id: 'ADR-001',
+            title: 'Filesystem as Database',
+            status: 'accepted',
+            date: '2026-12-08',
+          },
+          body: '\n## Context\n\nKeep state in Markdown.\n',
+        },
+      ],
+    });
+
+    const docStore = new Map<string, { content: string; contentHash: string }>([
+      ['project.md', { content: projectRaw, contentHash: 'proj-hash' }],
+      [
+        'decisions/ADR-001-filesystem-as-db.md',
+        { content: adrRaw, contentHash: 'adr-001-hash' },
+      ],
+      [
+        'architecture.md',
+        {
+          content:
+            '# Architecture\n\n[Bad Link](javascript:alert(1))\n\n```mermaid\nflowchart LR\n  A --> B\n```\n',
+          contentHash: 'doc-arch',
+        },
+      ],
+    ]);
+
+    const puts: Array<{ path: string; expectedHash: string | null; content: string }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url.startsWith('/api/projects/hangar/docs/')) {
+        const relPath = decodeURIComponent(
+          url.replace('/api/projects/hangar/docs/', ''),
+        );
+        if (!init?.method || init.method === 'GET') {
+          const entry = docStore.get(relPath);
+          return entry
+            ? jsonResponse({ relativePath: relPath, ...entry })
+            : jsonResponse({ error: 'Not found' }, 404);
+        }
+        if (init.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as {
+            content: string;
+            expectedHash: string | null;
+          };
+          puts.push({ path: relPath, ...body });
+          const nextHash = `hash-${puts.length}`;
+          docStore.set(relPath, { content: body.content, contentHash: nextHash });
+
+          if (relPath === 'guides/runbook.md') {
+            projectState = {
+              ...projectState,
+              generalDocs: [
+                ...projectState.generalDocs,
+                {
+                  relativePath: relPath,
+                  name: 'runbook.md',
+                  contentHash: nextHash,
+                  sizeBytes: body.content.length,
+                  updatedAt: '2026-12-08T04:00:00Z',
+                },
+              ],
+            };
+          } else if (relPath.startsWith('decisions/ADR-002')) {
+            projectState = {
+              ...projectState,
+              decisions: [
+                ...projectState.decisions,
+                {
+                  id: 'ADR-002',
+                  fileName: 'ADR-002-split-editor.md',
+                  relativePath: relPath,
+                  contentHash: nextHash,
+                  data: {
+                    id: 'ADR-002',
+                    title: 'Split Editor',
+                    status: 'proposed',
+                    date: '2026-12-08',
+                  },
+                  body: body.content,
+                },
+              ],
+            };
+          }
+          return jsonResponse(
+            {
+              relativePath: relPath,
+              contentHash: nextHash,
+              created: body.expectedHash === null,
+            },
+            body.expectedHash === null ? 201 : 200,
+          );
+        }
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+
+    // 1-Click Agent Handoff on task card copies exact in-repo prompt
+    const handoffBtn = await screen.findByRole('button', {
+      name: 'Copy agent handoff prompt for T-001',
+    });
+    fireEvent.click(handoffBtn);
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith(
+        'Read docs/tasks/T-001-first-task.md, implement it, verify acceptance criteria, fill Implementation Notes, and run hangar done T-001.',
+      );
+    });
+
+    // Overview tab: Edit project.md preserving frontmatter
+    fireEvent.click(screen.getByRole('tab', { name: /^Overview$/i }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Edit project\.md/i }),
+    );
+    const projectEditor = await screen.findByLabelText(
+      'Markdown editor for project.md',
+    );
+    fireEvent.change(projectEditor, {
+      target: { value: '\n## Overview\n\nUpdated project overview.\n' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(puts.some((p) => p.path === 'project.md')).toBe(true);
+    });
+    const projPut = puts.find((p) => p.path === 'project.md')!;
+    expect(projPut.expectedHash).toBe('proj-hash');
+    expect(projPut.content).toContain('id: hangar');
+    expect(projPut.content).toContain('Updated project overview.');
+
+    // Docs tab: verifies Mermaid + URL sanitization on architecture.md
+    fireEvent.click(screen.getByRole('tab', { name: /Docs/i }));
+    expect(await screen.findByTestId('mermaid-svg')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Bad Link' })).not.toBeInTheDocument();
+
+    // Edit ADR-001 inside Docs tab
+    fireEvent.click(
+      screen.getByRole('button', { name: /ADR-001/i }),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('Edit ADR title')).toHaveValue(
+        'Filesystem as Database',
+      );
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Split$/i }));
+    const adrEditor = await screen.findByLabelText(
+      'Markdown editor for decisions/ADR-001-filesystem-as-db.md',
+    );
+    fireEvent.change(adrEditor, {
+      target: { value: '\n## Context\n\nUpdated ADR context.\n' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(
+        puts.some((p) => p.path === 'decisions/ADR-001-filesystem-as-db.md'),
+      ).toBe(true);
+    });
+    const adrPut = puts.find(
+      (p) => p.path === 'decisions/ADR-001-filesystem-as-db.md',
+    )!;
+    expect(adrPut.content).toContain('id: ADR-001');
+    expect(adrPut.content).toContain('Updated ADR context.');
+
+    // + New Doc flow sends expectedHash: null
+    fireEvent.click(screen.getByRole('button', { name: /New Doc/i }));
+    fireEvent.change(screen.getByLabelText(/Relative Path/i), {
+      target: { value: 'guides/runbook' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Create Document$/i }));
+    await waitFor(() => {
+      expect(puts.some((p) => p.path === 'guides/runbook.md')).toBe(true);
+    });
+    const newDocPut = puts.find((p) => p.path === 'guides/runbook.md')!;
+    expect(newDocPut.expectedHash).toBeNull();
+
+    // + New ADR flow allocates ADR-002 with expectedHash: null
+    fireEvent.click(screen.getByRole('button', { name: /New ADR/i }));
+    fireEvent.change(screen.getByLabelText(/Decision Title/i), {
+      target: { value: 'Split Editor' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Create ADR-002$/i }));
+    await waitFor(() => {
+      expect(
+        puts.some((p) => p.path === 'decisions/ADR-002-split-editor.md'),
+      ).toBe(true);
+    });
+    const newAdrPut = puts.find(
+      (p) => p.path === 'decisions/ADR-002-split-editor.md',
+    )!;
+    expect(newAdrPut.expectedHash).toBeNull();
+    expect(newAdrPut.content).toContain('id: ADR-002');
+  });
+
+  it('supports Cmd+K global search deep-linking, Archive viewer with Un-archive modal, and Progress Log timeline', async () => {
+    const summary = makeSampleSummary({
+      metrics: {
+        ...makeSampleSummary().metrics,
+        archivedCount: 2,
+      },
+    });
+
+    const archivedT004 = {
+      id: 'T-004',
+      fileName: 'T-004-hub-server.md',
+      relativePath: 'tasks/archive/T-004-hub-server.md',
+      archived: true,
+      editState: 'archived_readonly' as const,
+      contentHash: 'hash-t004',
+      data: {
+        id: 'T-004',
+        title: 'Hub Server & Watcher',
+        status: 'done' as const,
+        priority: 'high' as const,
+        milestone: 'M2: Hub & Web UI',
+        tags: ['server', 'sse'],
+        created: '2026-12-07',
+        updated: '2026-12-08',
+        completed: '2026-12-08',
+        commit: 'abc9991',
+      },
+      body: '\n## Implementation Notes\n\nShipped Hono server and SSE.\n\n![Hub Diagram](../../assets/hub-arch.png)\n',
+    };
+
+    const archivedT005 = {
+      id: 'T-005',
+      fileName: 'T-005-fleet-ui.md',
+      relativePath: 'tasks/archive/T-005-fleet-ui.md',
+      archived: true,
+      editState: 'archived_readonly' as const,
+      contentHash: 'hash-t005',
+      data: {
+        id: 'T-005',
+        title: 'Fleet Dashboard UI',
+        status: 'done' as const,
+        priority: 'medium' as const,
+        milestone: 'M2: Hub & Web UI',
+        tags: ['ui'],
+        created: '2026-12-07',
+        updated: '2026-12-08',
+        completed: '2026-12-08',
+        commit: 'def7772',
+      },
+      body: '\n## Implementation Notes\n\nBuilt Kanban & Table views.\n',
+    };
+
+    const adr001 = {
+      id: 'ADR-001',
+      fileName: 'ADR-001-filesystem-as-db.md',
+      relativePath: 'decisions/ADR-001-filesystem-as-db.md',
+      contentHash: 'hash-adr1',
+      data: {
+        id: 'ADR-001',
+        title: 'Filesystem as Database',
+        status: 'accepted' as const,
+        date: '2026-12-08',
+      },
+      body: '\n## Context\n\nMarkdown + YAML.\n',
+    };
+
+    let progressRaw =
+      '# Progress Log\n\n- **2026-12-08** — (`T-004`) Shipped Hono Hub server (`abc9991`)\n- **2026-12-07** — Initialized repository layout\n';
+
+    let projectState = makeSampleProjectIndex({
+      archivedTasks: [archivedT005, archivedT004],
+      decisions: [adr001],
+      progress: {
+        contentHash: 'prog-hash-1',
+        entries: [
+          {
+            date: '2026-12-08',
+            taskId: 'T-004',
+            summary: 'Shipped Hono Hub server',
+            commit: 'abc9991',
+            rawLine:
+              '- **2026-12-08** — (`T-004`) Shipped Hono Hub server (`abc9991`)',
+          },
+          {
+            date: '2026-12-07',
+            taskId: null,
+            summary: 'Initialized repository layout',
+            commit: null,
+            rawLine: '- **2026-12-07** — Initialized repository layout',
+          },
+        ],
+      },
+    });
+
+    const unarchiveCalls: Array<{ taskId: string; status?: string }> = [];
+    const progressCalls: Array<{ summary: string; taskId?: string; commit?: string }> = [];
+    const searchUrls: string[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [summary] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url.startsWith('/api/search')) {
+        searchUrls.push(url);
+        const parsedUrl = new URL(url, 'http://127.0.0.1');
+        const typeParam = parsedUrl.searchParams.get('type') ?? '';
+        const allHits = [
+          {
+            type: 'task',
+            projectId: 'hangar',
+            projectName: 'Hangar',
+            id: 'T-001',
+            title: 'First Backlog Task',
+            relativePath: 'tasks/T-001-first-task.md',
+            snippet: 'First task details.',
+            score: 100,
+            status: 'not_started',
+            date: '2026-12-08',
+          },
+          {
+            type: 'archived_task',
+            projectId: 'hangar',
+            projectName: 'Hangar',
+            id: 'T-004',
+            title: 'Hub Server & Watcher',
+            relativePath: 'tasks/archive/T-004-hub-server.md',
+            snippet: 'Shipped Hono server and SSE.',
+            score: 88,
+            archived: true,
+            status: 'done',
+            date: '2026-12-08',
+            commit: 'abc9991',
+          },
+          {
+            type: 'decision',
+            projectId: 'hangar',
+            projectName: 'Hangar',
+            id: 'ADR-001',
+            title: 'Filesystem as Database',
+            relativePath: 'decisions/ADR-001-filesystem-as-db.md',
+            snippet: 'Markdown + YAML.',
+            score: 70,
+            date: '2026-12-08',
+          },
+        ];
+        const hits = typeParam
+          ? allHits.filter((h) => typeParam.split(',').includes(h.type))
+          : allHits;
+        return jsonResponse({
+          query: parsedUrl.searchParams.get('q') ?? '',
+          total: hits.length,
+          elapsedMs: 1.4,
+          hits,
+        });
+      }
+      if (
+        url === '/api/projects/hangar/tasks/T-005/unarchive' &&
+        init?.method === 'POST'
+      ) {
+        const body = JSON.parse(String(init.body)) as {
+          expectedHash: string;
+          status?: 'not_started' | 'in_progress' | 'blocked';
+        };
+        unarchiveCalls.push({ taskId: 'T-005', status: body.status });
+        const restoredStatus = body.status ?? 'not_started';
+        const restoredTask = {
+          ...archivedT005,
+          relativePath: 'tasks/T-005-fleet-ui.md',
+          archived: false,
+          editState:
+            restoredStatus === 'in_progress'
+              ? ('soft_locked' as const)
+              : ('editable' as const),
+          contentHash: 'hash-t005-restored',
+          data: {
+            id: 'T-005',
+            title: 'Fleet Dashboard UI',
+            status: restoredStatus,
+            priority: 'medium' as const,
+            milestone: 'M2: Hub & Web UI',
+            tags: ['ui'],
+            created: '2026-12-07',
+            updated: '2026-12-08',
+          },
+        };
+        projectState = {
+          ...projectState,
+          tasks: [...projectState.tasks, restoredTask],
+          archivedTasks: projectState.archivedTasks.filter((t) => t.id !== 'T-005'),
+        };
+        return jsonResponse({ task: restoredTask });
+      }
+      if (
+        url === '/api/projects/hangar/progress' &&
+        init?.method === 'POST'
+      ) {
+        const body = JSON.parse(String(init.body)) as {
+          summary: string;
+          taskId?: string;
+          commit?: string;
+        };
+        progressCalls.push(body);
+        const newEntry = {
+          date: '2026-12-08',
+          taskId: body.taskId ? body.taskId.toUpperCase() : null,
+          summary: body.summary,
+          commit: body.commit ?? null,
+          rawLine: `- **2026-12-08** — ${body.summary}`,
+        };
+        progressRaw = `# Progress Log\n\n${newEntry.rawLine}\n${progressRaw.replace('# Progress Log\n\n', '')}`;
+        projectState = {
+          ...projectState,
+          progress: {
+            contentHash: 'prog-hash-2',
+            entries: [newEntry, ...projectState.progress.entries],
+          },
+        };
+        return jsonResponse(
+          {
+            line: newEntry.rawLine,
+            entry: newEntry,
+            progress: projectState.progress,
+          },
+          201,
+        );
+      }
+      if (url === '/api/projects/hangar/docs/progress.md') {
+        return jsonResponse({
+          relativePath: 'progress.md',
+          content: progressRaw,
+          contentHash: projectState.progress.contentHash ?? 'prog-hash-1',
+        });
+      }
+      if (url === '/api/projects/hangar/docs/decisions/ADR-001-filesystem-as-db.md') {
+        return jsonResponse({
+          relativePath: adr001.relativePath,
+          content: `---\nid: ADR-001\ntitle: Filesystem as Database\nstatus: accepted\ndate: 2026-12-08\n---\n${adr001.body}`,
+          contentHash: adr001.contentHash,
+        });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    expect(await screen.findByText('Hangar')).toBeInTheDocument();
+
+    // 1. Open Global Search Palette with Cmd+K
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const searchInput = await screen.findByRole('combobox', {
+      name: /Search across all projects/i,
+    });
+    fireEvent.change(searchInput, { target: { value: 'hub' } });
+
+    const listbox = await screen.findByRole('listbox', {
+      name: /Search results/i,
+    });
+    await waitFor(() => {
+      expect(within(listbox).getAllByRole('option').length).toBe(3);
+    });
+
+    // Navigate with ArrowDown to T-004 (archived_task) and press Enter to deep-link into Archive tab
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('tab', { name: /Archive/i }),
+      ).toHaveAttribute('aria-selected', 'true');
+    });
+
+    // Verify archived spec viewer + rewritten ../../assets/ image URL + commit SHA
+    expect(
+      await screen.findByRole('heading', { name: 'Hub Server & Watcher' }),
+    ).toBeInTheDocument();
+    const img = screen.getByAltText('Hub Diagram') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/api/projects/hangar/assets/hub-arch.png');
+    expect(screen.getAllByText('abc9991').length).toBeGreaterThanOrEqual(1);
+
+    // 2. Select T-005 and Un-archive via confirmation modal choosing in_progress
+    fireEvent.click(screen.getByRole('button', { name: /T-005/i }));
+    expect(
+      await screen.findByRole('heading', { name: 'Fleet Dashboard UI' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Un-archive$/i }));
+    const inProgressRadio = await screen.findByRole('radio', {
+      name: /In Progress/i,
+    });
+    fireEvent.click(inProgressRadio);
+    fireEvent.click(
+      screen.getByRole('button', { name: /Restore to Active Tasks/i }),
+    );
+
+    await waitFor(() => {
+      expect(unarchiveCalls).toEqual([{ taskId: 'T-005', status: 'in_progress' }]);
+    });
+    const openTaskBtn = await screen.findByRole('button', {
+      name: 'Open Task',
+    });
+    expect(openTaskBtn.closest('[role="status"]')).toHaveTextContent(
+      'Restored T-005 to active tasks (In Progress).',
+    );
+
+    // 3. Switch to Progress Log tab, verify timeline, Quick Log form, Raw toggle, and T-004 jump
+    fireEvent.click(screen.getByRole('tab', { name: /Progress Log/i }));
+    expect(await screen.findByText('Shipped Hono Hub server')).toBeInTheDocument();
+    expect(screen.getByText('Initialized repository layout')).toBeInTheDocument();
+
+    // Quick Log form submission
+    fireEvent.change(screen.getByLabelText(/Quick Log Entry/i), {
+      target: { value: 'Verified search and archive UI' },
+    });
+    fireEvent.change(screen.getByLabelText(/Task ID/i), {
+      target: { value: 'T-001' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Commit \(optional\)$/i), {
+      target: { value: '77aa88b' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Log Entry/i }));
+
+    await waitFor(() => {
+      expect(progressCalls).toEqual([
+        {
+          summary: 'Verified search and archive UI',
+          taskId: 'T-001',
+          commit: '77aa88b',
+        },
+      ]);
+    });
+    expect(
+      await screen.findByText('Verified search and archive UI'),
+    ).toBeInTheDocument();
+
+    // Raw progress.md toggle
+    fireEvent.click(screen.getByRole('button', { name: /Raw progress\.md/i }));
+    expect(
+      await screen.findByText(/Read-only raw/i),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByText(/# Progress Log/i),
+      ).toBeInTheDocument();
+    });
+
+    // Switch back to Timeline and click T-004 badge to jump to Archive tab
+    fireEvent.click(screen.getByRole('button', { name: /^Timeline$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'T-004' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('tab', { name: /Archive/i }),
+      ).toHaveAttribute('aria-selected', 'true');
+    });
+
+    // 4. Filter search by Decisions chip and open ADR-001 in Docs tab
+    fireEvent.click(
+      screen.getByRole('button', { name: /Search across all projects/i }),
+    );
+    const paletteInput = await screen.findByRole('combobox', {
+      name: /Search across all projects/i,
+    });
+    const chipGroup = screen.getByRole('group', {
+      name: /Filter results by type/i,
+    });
+    fireEvent.click(within(chipGroup).getByRole('button', { name: 'Decisions' }));
+    fireEvent.change(paletteInput, { target: { value: 'database' } });
+
+    await waitFor(() => {
+      expect(
+        searchUrls.some((u) => u.includes('type=decision')),
+      ).toBe(true);
+      const filteredListbox = screen.getByRole('listbox', {
+        name: /Search results/i,
+      });
+      expect(within(filteredListbox).getAllByRole('option')).toHaveLength(1);
+    });
+    fireEvent.keyDown(paletteInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Docs/i })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    });
+    expect(await screen.findByLabelText('Edit ADR title')).toHaveValue(
+      'Filesystem as Database',
+    );
   });
 });

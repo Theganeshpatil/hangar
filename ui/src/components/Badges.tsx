@@ -1,5 +1,6 @@
 import { GitBranch, Lock } from 'lucide-react';
 import type {
+  AdrStatus,
   GitStatus,
   Priority,
   ProjectStatus,
@@ -88,6 +89,23 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
     >
       {status === 'in_progress' ? <Lock className="h-3 w-3" /> : null}
       {formatTaskStatusLabel(status)}
+    </span>
+  );
+}
+
+export function AdrStatusBadge({ status }: { status: AdrStatus }) {
+  const styles: Record<AdrStatus, string> = {
+    proposed: 'bg-[var(--info-bg)] text-[var(--info-fg)]',
+    accepted: 'bg-[var(--success-bg)] text-[var(--success-fg)]',
+    superseded: 'bg-[var(--warning-bg)] text-[var(--warning-fg)]',
+    deprecated: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]',
+  };
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-medium capitalize ${styles[status]}`}
+    >
+      {status}
     </span>
   );
 }

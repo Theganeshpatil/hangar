@@ -1,20 +1,35 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
   FileText,
   Folder,
   FolderOpen,
+  Plus,
+  Scale,
 } from 'lucide-react';
+import { parseDocument, stringify } from 'yaml';
 import { ApiError, hubApi } from '../api/client';
-import type { DocContentResponse, IndexedGeneralDoc } from '../types/hub';
+import type {
+  AdrStatus,
+  EditorViewMode,
+  IndexedAdr,
+  IndexedGeneralDoc,
+} from '../types/hub';
 import { formatBytes, formatRelativeTimestamp } from '../utils/format';
-import { MarkdownView } from './MarkdownView';
+import { patchContractDocument, splitFrontmatter } from '../utils/frontmatter';
+import { AdrStatusBadge } from './Badges';
+import { MarkdownEditor } from './MarkdownEditor';
+import { NewDocModal } from './NewDocModal';
 
 interface DocsTabProps {
   projectId: string;
   docs: IndexedGeneralDoc[];
+  decisions: IndexedAdr[];
   refreshKey: number;
+  focusedDocPath?: string | null;
+  focusKey?: string | null;
+  onDocSaved: () => Promise<void>;
 }
 
 interface TreeNode {
@@ -24,6 +39,13 @@ interface TreeNode {
   doc?: IndexedGeneralDoc;
   children: TreeNode[];
 }
+
+const ADR_STATUSES: AdrStatus[] = [
+  'proposed',
+  'accepted',
+  'superseded',
+  'deprecated',
+];
 
 function buildDocsTree(docs: IndexedGeneralDoc[]): TreeNode[] {
   const root: TreeNode[] = [];
@@ -85,66 +107,240 @@ function buildDocsTree(docs: IndexedGeneralDoc[]): TreeNode[] {
   return sortNodes(root);
 }
 
-export function DocsTab({ projectId, docs, refreshKey }: DocsTabProps) {
+function synthesizeAdrRaw(adr: IndexedAdr): string {
+  const fm = stringify(adr.data, {
+    lineWidth: 0,
+    flowCollectionPadding: false,
+  });
+  return `---\n${fm}---\n${adr.body}`;
+}
+
+export function DocsTab({
+  projectId,
+  docs,
+  decisions,
+  refreshKey,
+  focusedDocPath,
+  focusKey,
+  onDocSaved,
+}: DocsTabProps) {
   const tree = useMemo(() => buildDocsTree(docs), [docs]);
-  const [selectedPath, setSelectedPath] = useState<string | null>(
-    docs[0]?.relativePath ?? null,
+  const [selectedPath, setSelectedPath] = useState<string | null>(() => {
+    if (
+      focusedDocPath &&
+      (docs.some((d) => d.relativePath === focusedDocPath) ||
+        decisions.some((d) => d.relativePath === focusedDocPath))
+    ) {
+      return focusedDocPath;
+    }
+    return docs[0]?.relativePath ?? decisions[0]?.relativePath ?? null;
+  });
+  const lastHandledFocusKeyRef = useRef<string | null>(
+    focusedDocPath &&
+      focusKey &&
+      (docs.some((d) => d.relativePath === focusedDocPath) ||
+        decisions.some((d) => d.relativePath === focusedDocPath))
+      ? focusKey
+      : null,
   );
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
-  const [docContent, setDocContent] = useState<DocContentResponse | null>(null);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [defaultViewMode, setDefaultViewMode] =
+    useState<EditorViewMode>('preview');
 
-  useEffect(() => {
-    if (docs.length === 0) {
-      setSelectedPath(null);
-      setDocContent(null);
-      return;
-    }
-    if (!selectedPath || !docs.some((d) => d.relativePath === selectedPath)) {
-      setSelectedPath(docs[0]!.relativePath);
-    }
-  }, [docs, selectedPath]);
+  const [baselineRaw, setBaselineRaw] = useState('');
+  const [baselineHash, setBaselineHash] = useState('');
+  const [baselineBody, setBaselineBody] = useState('');
+  const [contentDraft, setContentDraft] = useState('');
+  const [rawYamlMode, setRawYamlMode] = useState(false);
+  const [rawDraft, setRawDraft] = useState('');
 
+  // Structured ADR frontmatter fields
+  const [adrTitleDraft, setAdrTitleDraft] = useState('');
+  const [adrStatusDraft, setAdrStatusDraft] = useState<AdrStatus>('proposed');
+  const [adrDateDraft, setAdrDateDraft] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [externalUpdateNotice, setExternalUpdateNotice] = useState(false);
+
+  const [createModalMode, setCreateModalMode] = useState<'doc' | 'adr' | null>(
+    null,
+  );
+
+  const selectedAdr = useMemo(
+    () => decisions.find((d) => d.relativePath === selectedPath) ?? null,
+    [decisions, selectedPath],
+  );
   const selectedMeta = useMemo(
     () => docs.find((d) => d.relativePath === selectedPath) ?? null,
     [docs, selectedPath],
   );
+  const isAdrSelected = Boolean(selectedPath?.startsWith('decisions/'));
 
   useEffect(() => {
-    if (!selectedPath) {
+    const existsInDocs = selectedPath
+      ? docs.some((d) => d.relativePath === selectedPath) ||
+        decisions.some((d) => d.relativePath === selectedPath)
+      : false;
+    if (!existsInDocs) {
+      setSelectedPath(
+        docs[0]?.relativePath ?? decisions[0]?.relativePath ?? null,
+      );
+    }
+  }, [docs, decisions, selectedPath]);
+
+  useEffect(() => {
+    if (!focusKey || !focusedDocPath) {
       return;
     }
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    void hubApi
-      .getDoc(projectId, selectedPath)
-      .then((res) => {
-        if (!cancelled) {
-          setDocContent(res);
+    if (focusKey === lastHandledFocusKeyRef.current) {
+      return;
+    }
+    const exists =
+      docs.some((d) => d.relativePath === focusedDocPath) ||
+      decisions.some((d) => d.relativePath === focusedDocPath);
+    if (!exists) {
+      return;
+    }
+    lastHandledFocusKeyRef.current = focusKey;
+    setDefaultViewMode('preview');
+    setSelectedPath(focusedDocPath);
+    const segments = focusedDocPath.split('/');
+    if (segments.length > 1) {
+      setCollapsedDirs((prev) => {
+        const next = new Set(prev);
+        let prefix = '';
+        for (let i = 0; i < segments.length - 1; i += 1) {
+          prefix = prefix ? `${prefix}/${segments[i]}` : segments[i]!;
+          next.delete(prefix);
         }
-      })
-      .catch((err) => {
-        if (!cancelled) {
+        return next;
+      });
+    }
+  }, [focusedDocPath, focusKey, docs, decisions]);
+
+  const isDirty = selectedPath
+    ? isAdrSelected
+      ? rawYamlMode
+        ? rawDraft !== baselineRaw
+        : contentDraft !== baselineBody ||
+          adrTitleDraft !== (selectedAdr?.data.title ?? '') ||
+          adrStatusDraft !== (selectedAdr?.data.status ?? 'proposed') ||
+          adrDateDraft !== (selectedAdr?.data.date ?? '')
+      : contentDraft !== baselineRaw
+    : false;
+
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  const loadedPathRef = useRef<string | null>(null);
+
+  const applyLoadedContent = useCallback(
+    (path: string, raw: string, hash: string, adr?: IndexedAdr | null) => {
+      setBaselineRaw(raw);
+      setBaselineHash(hash);
+      setSaveError(null);
+      setConflictMessage(null);
+      setExternalUpdateNotice(false);
+
+      if (path.startsWith('decisions/')) {
+        const split = splitFrontmatter(raw);
+        const body = split ? split.body : (adr?.body ?? raw);
+        setBaselineBody(body);
+        setContentDraft(body);
+        setRawDraft(raw);
+        if (adr) {
+          setAdrTitleDraft(adr.data.title);
+          setAdrStatusDraft(adr.data.status);
+          setAdrDateDraft(adr.data.date);
+        } else if (split) {
+          const parsed = parseDocument(split.rawFrontmatter, {
+            schema: 'core',
+            strict: true,
+          });
+          const data = (parsed.toJS() ?? {}) as Record<string, unknown>;
+          setAdrTitleDraft(typeof data.title === 'string' ? data.title : '');
+          setAdrStatusDraft(
+            ADR_STATUSES.includes(data.status as AdrStatus)
+              ? (data.status as AdrStatus)
+              : 'proposed',
+          );
+          setAdrDateDraft(typeof data.date === 'string' ? data.date : '');
+        }
+      } else {
+        setBaselineBody(raw);
+        setContentDraft(raw);
+        setRawDraft(raw);
+      }
+    },
+    [],
+  );
+
+  const loadSelectedDoc = useCallback(
+    async (path: string, adrFallback?: IndexedAdr | null) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await hubApi.getDoc(projectId, path);
+        applyLoadedContent(path, res.content, res.contentHash, adrFallback);
+      } catch (err) {
+        if (adrFallback) {
+          const fallbackRaw = synthesizeAdrRaw(adrFallback);
+          applyLoadedContent(
+            path,
+            fallbackRaw,
+            adrFallback.contentHash,
+            adrFallback,
+          );
+        } else {
           setError(
             err instanceof ApiError || err instanceof Error
               ? err.message
               : 'Failed to load document.',
           );
         }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyLoadedContent, projectId],
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, selectedPath, selectedMeta?.contentHash, refreshKey]);
+  const remoteHash = selectedMeta?.contentHash ?? selectedAdr?.contentHash ?? null;
+
+  useEffect(() => {
+    if (!selectedPath) {
+      loadedPathRef.current = null;
+      return;
+    }
+
+    const pathChanged = loadedPathRef.current !== selectedPath;
+    if (pathChanged) {
+      loadedPathRef.current = selectedPath;
+      setRawYamlMode(false);
+      void loadSelectedDoc(selectedPath, selectedAdr);
+      return;
+    }
+
+    if (remoteHash && baselineHash && remoteHash !== baselineHash) {
+      if (isDirtyRef.current) {
+        setExternalUpdateNotice(true);
+      } else {
+        void loadSelectedDoc(selectedPath, selectedAdr);
+      }
+    }
+  }, [
+    selectedPath,
+    selectedAdr,
+    remoteHash,
+    baselineHash,
+    refreshKey,
+    loadSelectedDoc,
+  ]);
 
   const toggleDir = (dirPath: string) => {
     setCollapsedDirs((prev) => {
@@ -156,6 +352,112 @@ export function DocsTab({ projectId, docs, refreshKey }: DocsTabProps) {
       }
       return next;
     });
+  };
+
+  const buildAdrPatch = (): Record<string, unknown> => ({
+    title: adrTitleDraft.trim() || selectedAdr?.data.title,
+    status: adrStatusDraft,
+    date: adrDateDraft.trim() || selectedAdr?.data.date,
+  });
+
+  const handleToggleRawYaml = () => {
+    if (!isAdrSelected) {
+      return;
+    }
+    setSaveError(null);
+    if (!rawYamlMode) {
+      try {
+        const nextRaw = patchContractDocument(baselineRaw, {
+          patch: buildAdrPatch(),
+          body: contentDraft,
+        });
+        setRawDraft(nextRaw);
+        setRawYamlMode(true);
+      } catch (err) {
+        setSaveError(
+          err instanceof Error ? err.message : 'Unable to switch to Raw YAML.',
+        );
+      }
+      return;
+    }
+
+    const split = splitFrontmatter(rawDraft);
+    if (!split) {
+      setSaveError('Raw YAML must begin and end with --- frontmatter fences.');
+      return;
+    }
+    const parsed = parseDocument(split.rawFrontmatter, {
+      schema: 'core',
+      strict: true,
+    });
+    if (parsed.errors.length > 0) {
+      setSaveError(
+        `Invalid YAML frontmatter: ${parsed.errors.map((e) => e.message).join('; ')}`,
+      );
+      return;
+    }
+    const data = (parsed.toJS() ?? {}) as Record<string, unknown>;
+    if (typeof data.title === 'string') {
+      setAdrTitleDraft(data.title);
+    }
+    if (ADR_STATUSES.includes(data.status as AdrStatus)) {
+      setAdrStatusDraft(data.status as AdrStatus);
+    }
+    if (typeof data.date === 'string') {
+      setAdrDateDraft(data.date);
+    }
+    setContentDraft(split.body);
+    setRawYamlMode(false);
+  };
+
+  const handleSave = async () => {
+    if (!selectedPath) {
+      return;
+    }
+    if (isAdrSelected && !rawYamlMode && !adrTitleDraft.trim()) {
+      setSaveError('ADR title cannot be empty.');
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    setConflictMessage(null);
+
+    try {
+      const nextContent = isAdrSelected
+        ? rawYamlMode
+          ? rawDraft
+          : patchContractDocument(baselineRaw, {
+              patch: buildAdrPatch(),
+              body: contentDraft,
+            })
+        : contentDraft;
+
+      const res = await hubApi.putDoc(projectId, selectedPath, {
+        content: nextContent,
+        expectedHash: baselineHash,
+      });
+
+      const split = isAdrSelected ? splitFrontmatter(nextContent) : null;
+      setBaselineRaw(nextContent);
+      setBaselineHash(res.contentHash);
+      setBaselineBody(split ? split.body : nextContent);
+      setRawDraft(nextContent);
+      setExternalUpdateNotice(false);
+      await onDocSaved();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictMessage(
+          `Conflict saving ${selectedPath}: the file changed on disk. Reload the latest version before saving.`,
+        );
+      } else {
+        setSaveError(
+          err instanceof Error ? err.message : 'Failed to save document.',
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const renderNodes = (nodes: TreeNode[], depth: number) => {
@@ -194,7 +496,10 @@ export function DocsTab({ projectId, docs, refreshKey }: DocsTabProps) {
         <button
           key={node.path}
           type="button"
-          onClick={() => setSelectedPath(node.path)}
+          onClick={() => {
+            setDefaultViewMode('preview');
+            setSelectedPath(node.path);
+          }}
           style={{ paddingLeft: `${depth * 14 + 24}px` }}
           className={`flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs transition-colors ${
             active
@@ -209,50 +514,123 @@ export function DocsTab({ projectId, docs, refreshKey }: DocsTabProps) {
     });
   };
 
-  if (docs.length === 0) {
-    return (
-      <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center">
-        <FileText className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
-        <h2 className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
-          No general Markdown documents
-        </h2>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Add any non-task <code>.md</code> files inside your project docs
-          directory (e.g., <code>architecture.md</code>,{' '}
-          <code>guides/setup.md</code>) to browse them here.
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="grid gap-4 lg:grid-cols-[270px_minmax(0,1fr)]">
+    <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)]">
       <aside
         aria-label="Project documentation files"
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+        className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
       >
-        <h2 className="mb-2 px-2 text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">
-          Docs Tree ({docs.length})
-        </h2>
-        <nav aria-label="Documentation tree" className="space-y-0.5">
-          {renderNodes(tree, 0)}
-        </nav>
+        {/* Architecture Decisions (ADRs) Section */}
+        <div>
+          <div className="mb-2 flex items-center justify-between px-1">
+            <h2 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">
+              <Scale className="h-3.5 w-3.5" />
+              Decisions ({decisions.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => setCreateModalMode('adr')}
+              className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Plus className="h-3 w-3" />
+              New ADR
+            </button>
+          </div>
+          {decisions.length === 0 ? (
+            <p className="px-2 text-[11px] text-[var(--text-muted)]">
+              No ADRs yet.
+            </p>
+          ) : (
+            <nav aria-label="Architecture decisions" className="space-y-1">
+              {decisions.map((adr) => {
+                const active = selectedPath === adr.relativePath;
+                return (
+                  <button
+                    key={adr.relativePath}
+                    type="button"
+                    onClick={() => {
+                      setDefaultViewMode('preview');
+                      setSelectedPath(adr.relativePath);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                      active
+                        ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span className="min-w-0 truncate">
+                      <span className="font-mono text-[11px]">{adr.id}</span> ·{' '}
+                      {adr.data.title}
+                    </span>
+                    <AdrStatusBadge status={adr.data.status} />
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+        </div>
+
+        {/* General Docs Tree Section */}
+        <div className="border-t border-[var(--border-subtle)] pt-4">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <h2 className="text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">
+              General Docs ({docs.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => setCreateModalMode('doc')}
+              className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Plus className="h-3 w-3" />
+              New Doc
+            </button>
+          </div>
+          {docs.length === 0 ? (
+            <p className="px-2 text-[11px] text-[var(--text-muted)]">
+              No general Markdown documents yet.
+            </p>
+          ) : (
+            <nav aria-label="Documentation tree" className="space-y-0.5">
+              {renderNodes(tree, 0)}
+            </nav>
+          )}
+        </div>
       </aside>
 
       <section
-        aria-label="Document viewer"
+        aria-label="Document viewer and editor"
         className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
       >
-        {selectedPath ? (
+        {!selectedPath ? (
+          <div className="py-12 text-center">
+            <FileText className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
+            <h2 className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
+              No documents yet
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              Create a new general document or Architecture Decision Record from
+              the sidebar.
+            </p>
+          </div>
+        ) : (
           <>
             <header className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-              <div className="font-mono text-xs font-semibold text-[var(--text-primary)]">
-                {selectedPath}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                  {selectedPath}
+                </span>
+                {selectedAdr ? (
+                  <AdrStatusBadge status={selectedAdr.data.status} />
+                ) : null}
               </div>
               {selectedMeta ? (
                 <div className="text-xs text-[var(--text-muted)]">
                   {formatBytes(selectedMeta.sizeBytes)} · updated{' '}
                   {formatRelativeTimestamp(selectedMeta.updatedAt)}
+                </div>
+              ) : selectedAdr ? (
+                <div className="text-xs text-[var(--text-muted)]">
+                  {selectedAdr.id} · {selectedAdr.data.date}
                 </div>
               ) : null}
             </header>
@@ -265,12 +643,97 @@ export function DocsTab({ projectId, docs, refreshKey }: DocsTabProps) {
               <p className="text-sm text-[var(--danger-fg)]" role="alert">
                 {error}
               </p>
-            ) : docContent ? (
-              <MarkdownView projectId={projectId} content={docContent.content} />
-            ) : null}
+            ) : (
+              <div className="space-y-3">
+                {isAdrSelected && !rawYamlMode ? (
+                  <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-3">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)] sm:col-span-2">
+                      ADR Title
+                      <input
+                        type="text"
+                        aria-label="Edit ADR title"
+                        value={adrTitleDraft}
+                        onChange={(e) => setAdrTitleDraft(e.target.value)}
+                        className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                        Status
+                        <select
+                          aria-label="Edit ADR status"
+                          value={adrStatusDraft}
+                          onChange={(e) =>
+                            setAdrStatusDraft(e.target.value as AdrStatus)
+                          }
+                          className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                        >
+                          {ADR_STATUSES.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                        Date
+                        <input
+                          type="text"
+                          aria-label="Edit ADR date"
+                          value={adrDateDraft}
+                          onChange={(e) => setAdrDateDraft(e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                ) : null}
+
+                <MarkdownEditor
+                  projectId={projectId}
+                  docPath={selectedPath}
+                  value={isAdrSelected && rawYamlMode ? rawDraft : contentDraft}
+                  onChange={(next) => {
+                    if (isAdrSelected && rawYamlMode) {
+                      setRawDraft(next);
+                    } else {
+                      setContentDraft(next);
+                    }
+                  }}
+                  onSave={handleSave}
+                  saving={saving}
+                  isDirty={isDirty}
+                  defaultViewMode={defaultViewMode}
+                  rawYamlSupported={isAdrSelected}
+                  rawYamlMode={rawYamlMode}
+                  onToggleRawYaml={isAdrSelected ? handleToggleRawYaml : undefined}
+                  saveError={saveError}
+                  conflictMessage={conflictMessage}
+                  onReloadFromDisk={() =>
+                    loadSelectedDoc(selectedPath, selectedAdr)
+                  }
+                  externalUpdateNotice={externalUpdateNotice}
+                  ariaLabel={`Markdown editor for ${selectedPath}`}
+                  minHeightClass="min-h-[420px]"
+                />
+              </div>
+            )}
           </>
-        ) : null}
+        )}
       </section>
+
+      <NewDocModal
+        open={createModalMode !== null}
+        mode={createModalMode ?? 'doc'}
+        projectId={projectId}
+        decisions={decisions}
+        onClose={() => setCreateModalMode(null)}
+        onCreated={async (newPath) => {
+          await onDocSaved();
+          setDefaultViewMode('split');
+          setSelectedPath(newPath);
+        }}
+      />
     </div>
   );
 }

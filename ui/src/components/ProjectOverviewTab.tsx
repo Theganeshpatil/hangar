@@ -1,20 +1,282 @@
-import { useState } from 'react';
-import { AlertTriangle, BookOpen, ExternalLink } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BookOpen, ExternalLink, Pencil, X } from 'lucide-react';
+import { parseDocument, stringify } from 'yaml';
 import { ApiError, hubApi } from '../api/client';
-import type { ProjectIndex, ReadmeResponse } from '../types/hub';
+import type {
+  Priority,
+  ProjectIndex,
+  ProjectStatus,
+  ReadmeResponse,
+} from '../types/hub';
 import { formatBytes } from '../utils/format';
+import {
+  formatLocalIsoDate,
+  patchContractDocument,
+  splitFrontmatter,
+} from '../utils/frontmatter';
 import { PriorityBadge, ProjectStatusBadge, StorageModeBadge } from './Badges';
+import { MarkdownEditor } from './MarkdownEditor';
 import { MarkdownView } from './MarkdownView';
 
 interface ProjectOverviewTabProps {
   project: ProjectIndex;
+  onReloadProject: () => Promise<void>;
 }
 
-export function ProjectOverviewTab({ project }: ProjectOverviewTabProps) {
+const PROJECT_STATUSES: ProjectStatus[] = [
+  'backlog',
+  'planning',
+  'active',
+  'paused',
+  'complete',
+  'archived',
+];
+const PRIORITY_OPTIONS: Priority[] = ['high', 'medium', 'low'];
+
+function synthesizeProjectRaw(project: ProjectIndex): string {
+  const doc = project.projectDoc;
+  if (!doc) {
+    return '';
+  }
+  const fm = stringify(doc.data, {
+    lineWidth: 0,
+    flowCollectionPadding: false,
+  });
+  return `---\n${fm}---\n${doc.body}`;
+}
+
+export function ProjectOverviewTab({
+  project,
+  onReloadProject,
+}: ProjectOverviewTabProps) {
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [readmeLoading, setReadmeLoading] = useState(false);
   const [readmeData, setReadmeData] = useState<ReadmeResponse | null>(null);
   const [readmeError, setReadmeError] = useState<string | null>(null);
+
+  const [editing, setEditing] = useState(false);
+  const [loadingDoc, setLoadingDoc] = useState(false);
+  const [baselineRaw, setBaselineRaw] = useState('');
+  const [baselineHash, setBaselineHash] = useState('');
+  const [baselineBody, setBaselineBody] = useState('');
+  const [nameDraft, setNameDraft] = useState('');
+  const [statusDraft, setStatusDraft] = useState<ProjectStatus>('active');
+  const [priorityDraft, setPriorityDraft] = useState<Priority>('medium');
+  const [stackDraft, setStackDraft] = useState('');
+  const [repoDraft, setRepoDraft] = useState('');
+  const [bodyDraft, setBodyDraft] = useState('');
+  const [rawYamlMode, setRawYamlMode] = useState(false);
+  const [rawDraft, setRawDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [externalUpdateNotice, setExternalUpdateNotice] = useState(false);
+
+  const applyLoadedProjectDoc = useCallback(
+    (raw: string, contentHash: string) => {
+      const split = splitFrontmatter(raw);
+      const body = split ? split.body : (project.projectDoc?.body ?? '');
+      const data = project.projectDoc?.data;
+
+      setBaselineRaw(raw);
+      setBaselineHash(contentHash);
+      setBaselineBody(body);
+      setNameDraft(data?.name ?? project.entry.name);
+      setStatusDraft(data?.status ?? 'active');
+      setPriorityDraft(data?.priority ?? 'medium');
+      setStackDraft((data?.stack ?? []).join(', '));
+      setRepoDraft(data?.repo ?? '');
+      setBodyDraft(body);
+      setRawDraft(raw);
+      setSaveError(null);
+      setConflictMessage(null);
+      setExternalUpdateNotice(false);
+    },
+    [project.entry.name, project.projectDoc],
+  );
+
+  const loadProjectDocFromDisk = useCallback(async () => {
+    setLoadingDoc(true);
+    try {
+      const doc = await hubApi.getDoc(project.entry.id, 'project.md');
+      applyLoadedProjectDoc(doc.content, doc.contentHash);
+    } catch {
+      const fallbackRaw = synthesizeProjectRaw(project);
+      applyLoadedProjectDoc(
+        fallbackRaw,
+        project.projectDoc?.contentHash ?? '',
+      );
+    } finally {
+      setLoadingDoc(false);
+    }
+  }, [applyLoadedProjectDoc, project]);
+
+  const isDirty = project.projectDoc
+    ? rawYamlMode
+      ? rawDraft !== baselineRaw
+      : bodyDraft !== baselineBody ||
+        nameDraft !== project.projectDoc.data.name ||
+        statusDraft !== project.projectDoc.data.status ||
+        priorityDraft !== project.projectDoc.data.priority ||
+        stackDraft !== (project.projectDoc.data.stack ?? []).join(', ') ||
+        repoDraft !== (project.projectDoc.data.repo ?? '')
+    : false;
+
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (!editing || !project.projectDoc) {
+      return;
+    }
+    if (baselineHash && project.projectDoc.contentHash !== baselineHash) {
+      if (isDirtyRef.current) {
+        setExternalUpdateNotice(true);
+      } else {
+        void loadProjectDocFromDisk();
+      }
+    }
+  }, [
+    editing,
+    project.projectDoc,
+    baselineHash,
+    loadProjectDocFromDisk,
+  ]);
+
+  const handleToggleEdit = () => {
+    if (editing) {
+      setEditing(false);
+      setRawYamlMode(false);
+      setSaveError(null);
+      setConflictMessage(null);
+      return;
+    }
+    setEditing(true);
+    setRawYamlMode(false);
+    void loadProjectDocFromDisk();
+  };
+
+  const buildStructuredPatch = (): Record<string, unknown> => {
+    const parsedStack = stackDraft
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const cleanRepo = repoDraft.trim();
+
+    return {
+      name: nameDraft.trim() || project.projectDoc?.data.name || project.entry.name,
+      status: statusDraft,
+      priority: priorityDraft,
+      stack: parsedStack.length > 0 ? parsedStack : undefined,
+      repo: cleanRepo ? cleanRepo : undefined,
+      updated: formatLocalIsoDate(),
+    };
+  };
+
+  const handleToggleRawYaml = () => {
+    setSaveError(null);
+    if (!rawYamlMode) {
+      try {
+        const nextRaw = patchContractDocument(baselineRaw, {
+          patch: buildStructuredPatch(),
+          body: bodyDraft,
+        });
+        setRawDraft(nextRaw);
+        setRawYamlMode(true);
+      } catch (err) {
+        setSaveError(
+          err instanceof Error ? err.message : 'Unable to switch to Raw YAML.',
+        );
+      }
+      return;
+    }
+
+    const split = splitFrontmatter(rawDraft);
+    if (!split) {
+      setSaveError('Raw YAML must begin and end with --- frontmatter fences.');
+      return;
+    }
+    const parsedDoc = parseDocument(split.rawFrontmatter, {
+      schema: 'core',
+      strict: true,
+    });
+    if (parsedDoc.errors.length > 0) {
+      setSaveError(
+        `Invalid YAML frontmatter: ${parsedDoc.errors.map((e) => e.message).join('; ')}`,
+      );
+      return;
+    }
+    const data = (parsedDoc.toJS() ?? {}) as Record<string, unknown>;
+    if (typeof data.name === 'string') {
+      setNameDraft(data.name);
+    }
+    if (
+      typeof data.status === 'string' &&
+      PROJECT_STATUSES.includes(data.status as ProjectStatus)
+    ) {
+      setStatusDraft(data.status as ProjectStatus);
+    }
+    if (
+      typeof data.priority === 'string' &&
+      PRIORITY_OPTIONS.includes(data.priority as Priority)
+    ) {
+      setPriorityDraft(data.priority as Priority);
+    }
+    setStackDraft(
+      Array.isArray(data.stack) ? data.stack.map(String).join(', ') : '',
+    );
+    setRepoDraft(typeof data.repo === 'string' ? data.repo : '');
+    setBodyDraft(split.body);
+    setRawYamlMode(false);
+  };
+
+  const handleSaveProjectDoc = async () => {
+    if (!project.projectDoc) {
+      return;
+    }
+    if (!rawYamlMode && !nameDraft.trim()) {
+      setSaveError('Project name cannot be empty.');
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    setConflictMessage(null);
+
+    try {
+      const nextContent = rawYamlMode
+        ? rawDraft
+        : patchContractDocument(baselineRaw, {
+            patch: buildStructuredPatch(),
+            body: bodyDraft,
+          });
+
+      const res = await hubApi.putDoc(project.entry.id, 'project.md', {
+        content: nextContent,
+        expectedHash: baselineHash || project.projectDoc.contentHash,
+      });
+
+      const split = splitFrontmatter(nextContent);
+      setBaselineRaw(nextContent);
+      setBaselineHash(res.contentHash);
+      setBaselineBody(split ? split.body : bodyDraft);
+      setRawDraft(nextContent);
+      setExternalUpdateNotice(false);
+      await onReloadProject();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictMessage(
+          'Conflict saving project.md: the file changed on disk. Reload the latest version before saving.',
+        );
+      } else {
+        setSaveError(
+          err instanceof Error ? err.message : 'Failed to save project.md.',
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleToggleReadme = async () => {
     if (readmeOpen) {
@@ -46,33 +308,160 @@ export function ProjectOverviewTab({ project }: ProjectOverviewTabProps) {
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 lg:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              project.md
-            </h2>
-            {project.readme.exists ? (
-              <button
-                type="button"
-                onClick={() => void handleToggleReadme()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                {readmeOpen
-                  ? 'Hide Repo README.md'
-                  : `View Repo README.md (${formatBytes(project.readme.sizeBytes)})`}
-              </button>
-            ) : null}
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                project.md
+              </h2>
+              {loadingDoc ? (
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  Loading…
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {project.projectDoc ? (
+                <button
+                  type="button"
+                  onClick={handleToggleEdit}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                >
+                  {editing ? (
+                    <>
+                      <X className="h-3.5 w-3.5" />
+                      Close Editor
+                    </>
+                  ) : (
+                    <>
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit project.md
+                    </>
+                  )}
+                </button>
+              ) : null}
+
+              {project.readme.exists ? (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleReadme()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  {readmeOpen
+                    ? 'Hide Repo README.md'
+                    : `View Repo README.md (${formatBytes(project.readme.sizeBytes)})`}
+                </button>
+              ) : null}
+            </div>
           </div>
 
-          {project.projectDoc ? (
-            <MarkdownView
-              projectId={project.entry.id}
-              content={project.projectDoc.body}
-            />
-          ) : (
+          {!project.projectDoc ? (
             <p className="text-sm text-[var(--text-muted)]">
               No <code>project.md</code> file found in{' '}
               <code>{project.canonicalDocsPath}</code>.
             </p>
+          ) : editing ? (
+            <div className="space-y-3">
+              {!rawYamlMode ? (
+                <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Name
+                    <input
+                      type="text"
+                      aria-label="Edit project name"
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </label>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Status
+                    <select
+                      aria-label="Edit project status"
+                      value={statusDraft}
+                      onChange={(e) =>
+                        setStatusDraft(e.target.value as ProjectStatus)
+                      }
+                      className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    >
+                      {PROJECT_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Priority
+                    <select
+                      aria-label="Edit project priority"
+                      value={priorityDraft}
+                      onChange={(e) =>
+                        setPriorityDraft(e.target.value as Priority)
+                      }
+                      className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    >
+                      {PRIORITY_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] sm:col-span-2">
+                    Stack (comma-separated)
+                    <input
+                      type="text"
+                      aria-label="Edit project stack"
+                      value={stackDraft}
+                      onChange={(e) => setStackDraft(e.target.value)}
+                      placeholder="typescript, node, react"
+                      className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </label>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Upstream Repo
+                    <input
+                      type="text"
+                      aria-label="Edit upstream repo"
+                      value={repoDraft}
+                      onChange={(e) => setRepoDraft(e.target.value)}
+                      placeholder="https://github.com/..."
+                      className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </label>
+                </div>
+              ) : null}
+
+              <MarkdownEditor
+                projectId={project.entry.id}
+                docPath="project.md"
+                value={rawYamlMode ? rawDraft : bodyDraft}
+                onChange={(next) => {
+                  if (rawYamlMode) {
+                    setRawDraft(next);
+                  } else {
+                    setBodyDraft(next);
+                  }
+                }}
+                onSave={handleSaveProjectDoc}
+                saving={saving}
+                isDirty={isDirty}
+                defaultViewMode="split"
+                rawYamlSupported
+                rawYamlMode={rawYamlMode}
+                onToggleRawYaml={handleToggleRawYaml}
+                saveError={saveError}
+                conflictMessage={conflictMessage}
+                onReloadFromDisk={loadProjectDocFromDisk}
+                externalUpdateNotice={externalUpdateNotice}
+                ariaLabel="Markdown editor for project.md"
+              />
+            </div>
+          ) : (
+            <MarkdownView
+              projectId={project.entry.id}
+              content={project.projectDoc.body}
+            />
           )}
         </div>
 

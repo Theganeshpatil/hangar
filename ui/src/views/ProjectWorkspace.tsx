@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive as ArchiveIcon,
   ArrowLeft,
   BookText,
+  CheckCircle2,
+  History,
   Kanban,
   LayoutList,
   Plus,
@@ -11,12 +14,15 @@ import {
 } from 'lucide-react';
 import { ApiError, hubApi } from '../api/client';
 import type {
+  HandoffProjectContext,
   IndexedTask,
   Priority,
   ProjectIndex,
   TaskStatus,
+  WorkspaceFocusTarget,
   WorkspaceTab,
 } from '../types/hub';
+import { ArchiveTab } from '../components/ArchiveTab';
 import { ArchiveTaskModal } from '../components/ArchiveTaskModal';
 import {
   GitStatusBadges,
@@ -27,9 +33,15 @@ import {
 import { DocsTab } from '../components/DocsTab';
 import { KanbanBoard } from '../components/KanbanBoard';
 import { NewTaskModal } from '../components/NewTaskModal';
+import { ProgressTab } from '../components/ProgressTab';
 import { ProjectOverviewTab } from '../components/ProjectOverviewTab';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import { TaskTableView } from '../components/TaskTableView';
+import {
+  UnarchiveTaskModal,
+  type UnarchiveTargetStatus,
+} from '../components/UnarchiveTaskModal';
+import { formatTaskStatusLabel } from '../utils/format';
 
 interface ProjectWorkspaceProps {
   project: ProjectIndex | null;
@@ -37,6 +49,7 @@ interface ProjectWorkspaceProps {
   error: string | null;
   activeTab: WorkspaceTab;
   docsRefreshKey: number;
+  focusTarget?: WorkspaceFocusTarget | null;
   onChangeTab: (tab: WorkspaceTab) => void;
   onBackToFleet: () => void;
   onReloadProject: () => Promise<void>;
@@ -49,6 +62,8 @@ const TABS: Array<{ id: WorkspaceTab; label: string; icon: typeof Kanban }> = [
   { id: 'table', label: 'Table', icon: TableIcon },
   { id: 'overview', label: 'Overview', icon: LayoutList },
   { id: 'docs', label: 'Docs', icon: BookText },
+  { id: 'archive', label: 'Archive', icon: ArchiveIcon },
+  { id: 'progress', label: 'Progress Log', icon: History },
 ];
 
 export function ProjectWorkspace({
@@ -57,6 +72,7 @@ export function ProjectWorkspace({
   error,
   activeTab,
   docsRefreshKey,
+  focusTarget,
   onChangeTab,
   onBackToFleet,
   onReloadProject,
@@ -70,8 +86,78 @@ export function ProjectWorkspace({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [newTaskModalOpen, setNewTaskModalOpen] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<IndexedTask | null>(null);
+  const [unarchiveTarget, setUnarchiveTarget] = useState<IndexedTask | null>(
+    null,
+  );
+  const [unarchiveNotice, setUnarchiveNotice] = useState<{
+    taskId: string;
+    status: UnarchiveTargetStatus;
+  } | null>(null);
+  const [localArchiveFocus, setLocalArchiveFocus] = useState<{
+    taskId: string;
+    key: string;
+    afterSearchToken: number;
+  } | null>(null);
+  const localFocusSeqRef = useRef(0);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [refreshingGit, setRefreshingGit] = useState(false);
+
+  const lastHandledTaskFocusTokenRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!project || !focusTarget) {
+      return;
+    }
+    if (project.entry.id !== focusTarget.projectId) {
+      return;
+    }
+    if (focusTarget.token === lastHandledTaskFocusTokenRef.current) {
+      return;
+    }
+    lastHandledTaskFocusTokenRef.current = focusTarget.token;
+
+    if (focusTarget.kind === 'task' && focusTarget.taskId) {
+      setSelectedTaskId(focusTarget.taskId);
+    }
+  }, [project, focusTarget]);
+
+  const searchMatchesProject = Boolean(
+    project && focusTarget && project.entry.id === focusTarget.projectId,
+  );
+  const currentSearchToken = focusTarget?.token ?? 0;
+
+  const activeArchiveFocus =
+    localArchiveFocus &&
+    localArchiveFocus.afterSearchToken === currentSearchToken
+      ? { taskId: localArchiveFocus.taskId, key: localArchiveFocus.key }
+      : searchMatchesProject &&
+          focusTarget?.kind === 'archived_task' &&
+          focusTarget.taskId
+        ? {
+            taskId: focusTarget.taskId,
+            key: `search:${focusTarget.token}`,
+          }
+        : null;
+
+  const activeDocFocus =
+    searchMatchesProject &&
+    focusTarget?.kind === 'doc' &&
+    focusTarget.docPath
+      ? {
+          docPath: focusTarget.docPath,
+          key: `search:${focusTarget.token}`,
+        }
+      : null;
+
+  const activeProgressFocus =
+    searchMatchesProject &&
+    focusTarget?.kind === 'progress' &&
+    focusTarget.progressIndex !== undefined
+      ? {
+          progressIndex: focusTarget.progressIndex,
+          key: `search:${focusTarget.token}`,
+        }
+      : null;
 
   const selectedTask =
     project && selectedTaskId
@@ -223,6 +309,57 @@ export function ProjectWorkspace({
     }
   };
 
+  const handleUnarchiveTask = async (
+    task: IndexedTask,
+    status: UnarchiveTargetStatus,
+  ) => {
+    if (!project) {
+      return;
+    }
+    setBannerError(null);
+    setTaskBusy(task.id, true);
+    try {
+      await hubApi.unarchiveTask(project.entry.id, task.id, {
+        expectedHash: task.contentHash,
+        status,
+      });
+      if (selectedTaskId === task.id) {
+        setSelectedTaskId(null);
+      }
+      setUnarchiveNotice({ taskId: task.id, status });
+      await onReloadProject();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setBannerError(
+          `Conflict un-archiving ${task.id}: file changed on disk. Reloading…`,
+        );
+        void onReloadProject();
+      }
+      throw err;
+    } finally {
+      setTaskBusy(task.id, false);
+    }
+  };
+
+  const handleOpenTaskById = (taskId: string) => {
+    if (!project) {
+      return;
+    }
+    if (project.tasks.some((t) => t.id === taskId)) {
+      setSelectedTaskId(taskId);
+      return;
+    }
+    if (project.archivedTasks.some((t) => t.id === taskId)) {
+      localFocusSeqRef.current += 1;
+      setLocalArchiveFocus({
+        taskId,
+        key: `local:${localFocusSeqRef.current}`,
+        afterSearchToken: currentSearchToken,
+      });
+      onChangeTab('archive');
+    }
+  };
+
   const handleGitRefresh = async () => {
     setRefreshingGit(true);
     try {
@@ -264,6 +401,12 @@ export function ProjectWorkspace({
   }
 
   const displayName = project.projectDoc?.data.name ?? project.entry.name;
+  const handoffProject: HandoffProjectContext = {
+    mode: project.entry.mode,
+    repoPath: project.entry.repoPath,
+    docsPath: project.entry.docsPath,
+    canonicalDocsPath: project.canonicalDocsPath,
+  };
 
   return (
     <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
@@ -350,13 +493,55 @@ export function ProjectWorkspace({
               {tab.label}
               {tab.id === 'docs' ? (
                 <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] tabular-nums">
-                  {project.generalDocs.length}
+                  {project.generalDocs.length + project.decisions.length}
+                </span>
+              ) : tab.id === 'archive' ? (
+                <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] tabular-nums">
+                  {project.archivedTasks.length}
+                </span>
+              ) : tab.id === 'progress' ? (
+                <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] tabular-nums">
+                  {project.progress.entries.length}
                 </span>
               ) : null}
             </button>
           );
         })}
       </div>
+
+      {unarchiveNotice ? (
+        <div
+          role="status"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--success-fg)]/30 bg-[var(--success-bg)] px-4 py-2.5 text-xs font-medium text-[var(--success-fg)]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            Restored <code>{unarchiveNotice.taskId}</code> to active tasks (
+            {formatTaskStatusLabel(unarchiveNotice.status)}).
+          </span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = unarchiveNotice.taskId;
+                setUnarchiveNotice(null);
+                onChangeTab('board');
+                setSelectedTaskId(targetId);
+              }}
+              className="rounded-md bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:bg-[var(--bg-subtle)]"
+            >
+              Open Task
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnarchiveNotice(null)}
+              className="underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {bannerError ? (
         <div
@@ -380,6 +565,7 @@ export function ProjectWorkspace({
       <div className="mt-5">
         {activeTab === 'board' ? (
           <KanbanBoard
+            project={handoffProject}
             tasks={project.tasks}
             unlockedTaskIds={unlockedTaskIds}
             busyTaskIds={busyTaskIds}
@@ -392,6 +578,7 @@ export function ProjectWorkspace({
           />
         ) : activeTab === 'table' ? (
           <TaskTableView
+            project={handoffProject}
             tasks={project.tasks}
             unlockedTaskIds={unlockedTaskIds}
             busyTaskIds={busyTaskIds}
@@ -404,18 +591,45 @@ export function ProjectWorkspace({
             onRequestArchive={(task) => setArchiveTarget(task)}
           />
         ) : activeTab === 'overview' ? (
-          <ProjectOverviewTab project={project} />
-        ) : (
+          <ProjectOverviewTab
+            project={project}
+            onReloadProject={onReloadProject}
+          />
+        ) : activeTab === 'docs' ? (
           <DocsTab
             projectId={project.entry.id}
             docs={project.generalDocs}
+            decisions={project.decisions}
             refreshKey={docsRefreshKey}
+            focusedDocPath={activeDocFocus?.docPath}
+            focusKey={activeDocFocus?.key}
+            onDocSaved={onReloadProject}
+          />
+        ) : activeTab === 'archive' ? (
+          <ArchiveTab
+            projectId={project.entry.id}
+            archivedTasks={project.archivedTasks}
+            focusedTaskId={activeArchiveFocus?.taskId}
+            focusKey={activeArchiveFocus?.key}
+            onRequestUnarchive={(task) => setUnarchiveTarget(task)}
+          />
+        ) : (
+          <ProgressTab
+            projectId={project.entry.id}
+            progress={project.progress}
+            activeTasks={project.tasks}
+            archivedTasks={project.archivedTasks}
+            focusedProgressIndex={activeProgressFocus?.progressIndex}
+            focusKey={activeProgressFocus?.key}
+            onProgressAdded={onReloadProject}
+            onOpenTaskById={handleOpenTaskById}
           />
         )}
       </div>
 
       <TaskDetailDrawer
         projectId={project.entry.id}
+        handoffProject={handoffProject}
         task={selectedTask}
         isUnlocked={selectedTask ? unlockedTaskIds.has(selectedTask.id) : false}
         isBusy={selectedTask ? busyTaskIds.has(selectedTask.id) : false}
@@ -423,6 +637,8 @@ export function ProjectWorkspace({
         onUnlockTask={handleUnlockTask}
         onPatchTask={handlePatchTask}
         onRequestArchive={(task) => setArchiveTarget(task)}
+        onRequestUnarchive={(task) => setUnarchiveTarget(task)}
+        onReloadProject={onReloadProject}
       />
 
       <NewTaskModal
@@ -435,6 +651,12 @@ export function ProjectWorkspace({
         task={archiveTarget}
         onClose={() => setArchiveTarget(null)}
         onArchive={handleArchiveTask}
+      />
+
+      <UnarchiveTaskModal
+        task={unarchiveTarget}
+        onClose={() => setUnarchiveTarget(null)}
+        onUnarchive={handleUnarchiveTask}
       />
     </main>
   );

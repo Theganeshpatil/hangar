@@ -34,11 +34,14 @@ import {
   completeTask,
   createTask,
   findTaskFile,
+  normalizeTaskId,
   patchTask,
   unarchiveTask,
 } from '../core/operations.js';
+import { prependProgressEntry } from '../core/progress.js';
 import {
   AdrFrontmatterSchema,
+  IsoDateSchema,
   PrioritySchema,
   ProjectFrontmatterSchema,
   StorageModeSchema,
@@ -50,6 +53,7 @@ import { importProject, initProject } from '../core/storage.js';
 import { EventBus } from './events.js';
 import { GitStatusReader, type GitStatus } from './git.js';
 import { HubIndex, type ProjectIndex } from './indexer.js';
+import { SEARCH_RESULT_TYPES, type SearchResultType } from './search.js';
 import {
   hasRawTraversalSegment,
   normalizeRelativePath,
@@ -68,6 +72,15 @@ const ALLOWED_ASSET_MIME_BY_EXT: Record<string, string> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf',
+};
+
+const EXT_BY_ALLOWED_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/svg+xml': '.svg',
+  'application/pdf': '.pdf',
 };
 
 const ImportProjectBodySchema = z.object({
@@ -120,6 +133,13 @@ const UnarchiveTaskBodySchema = z.object({
 const PutDocBodySchema = z.object({
   content: z.string(),
   expectedHash: z.string().min(1).nullable(),
+});
+
+const CreateProgressEntryBodySchema = z.object({
+  summary: z.string().trim().min(1, 'Summary cannot be empty.'),
+  taskId: z.string().trim().optional(),
+  commit: z.string().trim().optional(),
+  date: IsoDateSchema.optional(),
 });
 
 export interface HubServiceOptions {
@@ -552,6 +572,53 @@ export function createHubApp(
     });
   });
 
+  app.get('/api/search', (c) => {
+    const query = c.req.query('q') ?? '';
+    const project = c.req.query('project')?.trim() || undefined;
+    const rawLimit = c.req.query('limit');
+    let limit: number | undefined;
+
+    if (rawLimit !== undefined && rawLimit.trim() !== '') {
+      if (!/^\d+$/.test(rawLimit.trim())) {
+        throw new StorageError(
+          `Invalid limit "${rawLimit}". Expected a positive integer.`,
+        );
+      }
+      const parsedLimit = Number.parseInt(rawLimit.trim(), 10);
+      if (!Number.isFinite(parsedLimit) || parsedLimit < 1) {
+        throw new StorageError(
+          `Invalid limit "${rawLimit}". Expected a positive integer.`,
+        );
+      }
+      limit = Math.min(200, parsedLimit);
+    }
+
+    const rawTypes = (c.req.queries('type') ?? [])
+      .flatMap((value) => value.split(','))
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+    const allowedTypeSet = new Set<string>(SEARCH_RESULT_TYPES);
+    const types: SearchResultType[] = [];
+    for (const rawType of rawTypes) {
+      if (!allowedTypeSet.has(rawType)) {
+        throw new StorageError(
+          `Invalid search type "${rawType}". Expected one of: ${SEARCH_RESULT_TYPES.join(', ')}.`,
+        );
+      }
+      types.push(rawType as SearchResultType);
+    }
+
+    return c.json(
+      hub.index.search({
+        query,
+        types: types.length > 0 ? types : undefined,
+        projectId: project,
+        limit,
+      }),
+    );
+  });
+
   app.get('/api/projects', (c) => {
     return c.json({ projects: hub.index.listSummaries() });
   });
@@ -770,6 +837,38 @@ export function createHubApp(
     return c.json({ docs: project.generalDocs });
   });
 
+  app.post('/api/projects/:id/progress', async (c) => {
+    const project = requireProject(hub, c.req.param('id'));
+    const body = await parseJsonBody(c, CreateProgressEntryBodySchema);
+    const normalizedTaskId = body.taskId
+      ? normalizeTaskId(body.taskId)
+      : undefined;
+    const cleanCommit = body.commit?.trim() || undefined;
+
+    const result = await prependProgressEntry(project.canonicalDocsPath, {
+      summary: body.summary,
+      taskId: normalizedTaskId,
+      commit: cleanCommit,
+      date: body.date,
+    });
+
+    await hub.syncProjectFile(project.entry.id, result.filePath);
+
+    const updatedProgress = hub.index.getProject(project.entry.id)?.progress ?? {
+      contentHash: null,
+      entries: [],
+    };
+
+    return c.json(
+      {
+        line: result.line,
+        entry: updatedProgress.entries[0] ?? null,
+        progress: updatedProgress,
+      },
+      201,
+    );
+  });
+
   app.get('/api/projects/:id/docs/*', async (c) => {
     const project = requireProject(hub, c.req.param('id'));
     const relativePath = extractWildcardDocPath(c);
@@ -874,11 +973,14 @@ export function createHubApp(
       throw new StorageError('Multipart field "file" is required.');
     }
 
-    const ext = path.extname(uploaded.name || '').toLowerCase();
+    const rawExt = path.extname(uploaded.name || '').toLowerCase();
+    const normalizedType =
+      (uploaded.type || '').toLowerCase().split(';')[0]?.trim() ?? '';
+    const ext = rawExt || EXT_BY_ALLOWED_MIME[normalizedType] || '';
     const mimeType = ALLOWED_ASSET_MIME_BY_EXT[ext];
     if (!mimeType) {
       throw new StorageError(
-        `Unsupported asset type "${ext || '(none)'}". Allowed: ${Object.keys(ALLOWED_ASSET_MIME_BY_EXT).join(', ')}.`,
+        `Unsupported asset type "${ext || normalizedType || '(none)'}". Allowed: ${Object.keys(ALLOWED_ASSET_MIME_BY_EXT).join(', ')}.`,
       );
     }
 

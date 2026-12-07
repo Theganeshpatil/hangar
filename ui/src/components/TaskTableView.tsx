@@ -1,10 +1,17 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Archive, ArrowUpDown, Lock, Plus, Search, Unlock } from 'lucide-react';
-import type { IndexedTask, Priority, TaskStatus } from '../types/hub';
+import type {
+  HandoffProjectContext,
+  IndexedTask,
+  Priority,
+  TaskStatus,
+} from '../types/hub';
 import { formatTaskStatusLabel, parseTaskNumericId } from '../utils/format';
 import { PriorityBadge, TaskStatusBadge } from './Badges';
+import { CopyHandoffButton } from './CopyHandoffButton';
 
 interface TaskTableViewProps {
+  project: HandoffProjectContext;
   tasks: IndexedTask[];
   unlockedTaskIds: ReadonlySet<string>;
   busyTaskIds: ReadonlySet<string>;
@@ -36,6 +43,7 @@ const ALL_STATUSES: TaskStatus[] = [
 ];
 
 export function TaskTableView({
+  project,
   tasks,
   unlockedTaskIds,
   busyTaskIds,
@@ -486,6 +494,11 @@ export function TaskTableView({
                             </option>
                           ))}
                         </select>
+                        <CopyHandoffButton
+                          project={project}
+                          task={task}
+                          variant="compact"
+                        />
                         {task.data.status === 'done' ? (
                           <button
                             type="button"

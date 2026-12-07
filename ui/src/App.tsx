@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { hubApi } from './api/client';
 import { AppHeader } from './components/AppHeader';
+import { GlobalSearchPalette } from './components/GlobalSearchPalette';
 import { useHubEvents } from './hooks/useHubEvents';
-import type { ProjectIndex, ProjectSummary, WorkspaceTab } from './types/hub';
+import type {
+  ProjectIndex,
+  ProjectSummary,
+  SearchHit,
+  WorkspaceFocusTarget,
+  WorkspaceTab,
+} from './types/hub';
 import { FleetDashboard } from './views/FleetDashboard';
 import { ProjectWorkspace } from './views/ProjectWorkspace';
 
@@ -11,7 +18,14 @@ interface RouteState {
   tab: WorkspaceTab;
 }
 
-const VALID_TABS = new Set<WorkspaceTab>(['board', 'table', 'overview', 'docs']);
+const VALID_TABS = new Set<WorkspaceTab>([
+  'board',
+  'table',
+  'overview',
+  'docs',
+  'archive',
+  'progress',
+]);
 
 function parseLocation(): RouteState {
   if (typeof window === 'undefined') {
@@ -47,6 +61,11 @@ export function App() {
   const [projectLoading, setProjectLoading] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [docsRefreshKey, setDocsRefreshKey] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<WorkspaceFocusTarget | null>(
+    null,
+  );
+  const focusTokenRef = useRef(0);
 
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -122,9 +141,17 @@ export function App() {
     const onPopState = () => {
       setRoute(parseLocation());
     };
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
     window.addEventListener('popstate', onPopState);
+    window.addEventListener('keydown', onGlobalKeyDown);
     return () => {
       window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('keydown', onGlobalKeyDown);
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
@@ -139,7 +166,11 @@ export function App() {
       scheduleRefresh();
     },
     onProjectUpdated: (payload) => {
-      if (payload.kind === 'general_doc') {
+      if (
+        payload.kind === 'general_doc' ||
+        payload.kind === 'decision' ||
+        payload.kind === 'project'
+      ) {
         setDocsRefreshKey((k) => k + 1);
       }
       scheduleRefresh(payload.projectId);
@@ -165,6 +196,67 @@ export function App() {
     setRoute({ projectId, tab });
   };
 
+  const handleSelectSearchHit = (hit: SearchHit) => {
+    setSearchOpen(false);
+    focusTokenRef.current += 1;
+    const token = focusTokenRef.current;
+
+    if (hit.type === 'task') {
+      const nextTab =
+        routeRef.current.projectId === hit.projectId &&
+        routeRef.current.tab === 'table'
+          ? 'table'
+          : 'board';
+      setFocusTarget(
+        hit.id
+          ? { projectId: hit.projectId, kind: 'task', taskId: hit.id, token }
+          : null,
+      );
+      navigate(hit.projectId, nextTab);
+      return;
+    }
+
+    if (hit.type === 'archived_task') {
+      setFocusTarget(
+        hit.id
+          ? {
+              projectId: hit.projectId,
+              kind: 'archived_task',
+              taskId: hit.id,
+              token,
+            }
+          : null,
+      );
+      navigate(hit.projectId, 'archive');
+      return;
+    }
+
+    if (hit.type === 'decision' || hit.type === 'doc') {
+      setFocusTarget({
+        projectId: hit.projectId,
+        kind: 'doc',
+        docPath: hit.relativePath,
+        token,
+      });
+      navigate(hit.projectId, 'docs');
+      return;
+    }
+
+    if (hit.type === 'progress') {
+      setFocusTarget({
+        projectId: hit.projectId,
+        kind: 'progress',
+        progressIndex: hit.progressIndex,
+        token,
+      });
+      navigate(hit.projectId, 'progress');
+      return;
+    }
+
+    setFocusTarget(null);
+    navigate(hit.projectId, 'overview');
+  };
+
   const handleRefreshGit = async (projectId: string) => {
     const git = await hubApi.refreshGit(projectId);
     setProjects((prev) =>
@@ -188,6 +280,7 @@ export function App() {
         projectName={activeHeaderName}
         sseState={sseState}
         onNavigateHome={() => navigate(null)}
+        onOpenSearch={() => setSearchOpen(true)}
       />
 
       {route.projectId === null ? (
@@ -212,6 +305,7 @@ export function App() {
           error={projectError}
           activeTab={route.tab}
           docsRefreshKey={docsRefreshKey}
+          focusTarget={focusTarget}
           onChangeTab={(tab) => navigate(route.projectId, tab)}
           onBackToFleet={() => navigate(null)}
           onReloadProject={() => loadActiveProject(route.projectId!)}
@@ -221,6 +315,14 @@ export function App() {
           }
         />
       )}
+
+      <GlobalSearchPalette
+        open={searchOpen}
+        currentProjectId={route.projectId}
+        currentProjectName={activeHeaderName}
+        onClose={() => setSearchOpen(false)}
+        onSelectHit={handleSelectSearchHit}
+      />
     </div>
   );
 }

@@ -15,6 +15,13 @@ import type {
 } from '../core/schemas.js';
 import { getTaskEditState, type TaskEditState } from '../core/tasks.js';
 import type { GitStatus } from './git.js';
+import {
+  buildProjectSearchDocs,
+  executeSearch,
+  type IndexedSearchDoc,
+  type SearchOptions,
+  type SearchResponse,
+} from './search.js';
 import { resolveSafeRepoReadme } from './security.js';
 
 export interface IndexedTask {
@@ -313,7 +320,27 @@ function hasHiddenOrTempSegment(relativePath: string): boolean {
  */
 export class HubIndex {
   private readonly projects = new Map<string, ProjectIndex>();
+  private readonly generalDocTexts = new Map<string, Map<string, string>>();
+  private readonly searchDocsByProject = new Map<string, IndexedSearchDoc[]>();
   private order: string[] = [];
+
+  private rebuildSearchDocs(projectId: string): void {
+    const project = this.projects.get(projectId);
+    if (!project) {
+      this.searchDocsByProject.delete(projectId);
+      return;
+    }
+    const docTexts =
+      this.generalDocTexts.get(projectId) ?? new Map<string, string>();
+    this.searchDocsByProject.set(
+      projectId,
+      buildProjectSearchDocs(project, docTexts),
+    );
+  }
+
+  search(options: SearchOptions): SearchResponse {
+    return executeSearch(this.searchDocsByProject, this.order, options);
+  }
 
   setOrder(projectIds: readonly string[]): void {
     this.order = [...projectIds];
@@ -350,6 +377,8 @@ export class HubIndex {
 
   removeProject(projectId: string): boolean {
     this.order = this.order.filter((id) => id !== projectId);
+    this.generalDocTexts.delete(projectId);
+    this.searchDocsByProject.delete(projectId);
     return this.projects.delete(projectId);
   }
 
@@ -512,12 +541,14 @@ export class HubIndex {
     // 6. General non-task docs
     const generalEntries = await listGeneralDocs(canonicalDocsPath);
     const generalDocs: IndexedGeneralDoc[] = [];
+    const docTexts = new Map<string, string>();
     for (const docEntry of generalEntries) {
       try {
         const [bytes, stat] = await Promise.all([
           fs.readFile(docEntry.absolutePath),
           fs.stat(docEntry.absolutePath),
         ]);
+        docTexts.set(docEntry.relativePath, bytes.toString('utf8'));
         generalDocs.push({
           relativePath: docEntry.relativePath,
           name: docEntry.name,
@@ -554,6 +585,8 @@ export class HubIndex {
     };
 
     this.projects.set(entry.id, index);
+    this.generalDocTexts.set(entry.id, docTexts);
+    this.rebuildSearchDocs(entry.id);
     return index;
   }
 
@@ -734,10 +767,17 @@ export class HubIndex {
       project.generalDocs = project.generalDocs.filter(
         (d) => d.relativePath !== relativePath,
       );
+      let docTexts = this.generalDocTexts.get(projectId);
+      if (!docTexts) {
+        docTexts = new Map<string, string>();
+        this.generalDocTexts.set(projectId, docTexts);
+      }
+      docTexts.delete(relativePath);
       try {
         const lstat = await fs.lstat(fullPath);
         if (!lstat.isSymbolicLink() && lstat.isFile()) {
           const bytes = await fs.readFile(fullPath);
+          docTexts.set(relativePath, bytes.toString('utf8'));
           project.generalDocs = [
             ...project.generalDocs,
             {
@@ -768,6 +808,7 @@ export class HubIndex {
 
     project.metrics = computeProjectMetrics(project.tasks, project.archivedTasks);
     project.indexedAt = new Date().toISOString();
+    this.rebuildSearchDocs(projectId);
 
     return { kind, relativePath, removed };
   }

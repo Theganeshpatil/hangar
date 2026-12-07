@@ -1,10 +1,16 @@
 import type { DragEvent } from 'react';
 import { Archive, Link2, Lock, Unlock } from 'lucide-react';
-import type { IndexedTask, TaskStatus } from '../types/hub';
+import type {
+  HandoffProjectContext,
+  IndexedTask,
+  TaskStatus,
+} from '../types/hub';
 import { formatTaskStatusLabel } from '../utils/format';
 import { PriorityBadge } from './Badges';
+import { CopyHandoffButton } from './CopyHandoffButton';
 
 interface TaskCardProps {
+  project: HandoffProjectContext;
   task: IndexedTask;
   isUnlocked: boolean;
   isBusy: boolean;
@@ -23,6 +29,7 @@ const ALL_STATUSES: TaskStatus[] = [
 ];
 
 export function TaskCard({
+  project,
   task,
   isUnlocked,
   isBusy,
@@ -142,19 +149,25 @@ export function TaskCard({
         </select>
 
         {task.data.status === 'done' ? (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => onRequestArchive(task)}
-            className="inline-flex items-center gap-1 rounded bg-[var(--success-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--success-fg)] transition-colors hover:brightness-95 disabled:opacity-60"
-          >
-            <Archive className="h-3 w-3" />
-            Archive
-          </button>
+          <div className="flex items-center gap-1.5">
+            <CopyHandoffButton project={project} task={task} variant="compact" />
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onRequestArchive(task)}
+              className="inline-flex items-center gap-1 rounded bg-[var(--success-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--success-fg)] transition-colors hover:brightness-95 disabled:opacity-60"
+            >
+              <Archive className="h-3 w-3" />
+              Archive
+            </button>
+          </div>
         ) : (
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">
-            {task.data.updated}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              {task.data.updated}
+            </span>
+            <CopyHandoffButton project={project} task={task} variant="compact" />
+          </div>
         )}
       </div>
     </article>

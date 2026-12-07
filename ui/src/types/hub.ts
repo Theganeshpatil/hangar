@@ -175,6 +175,22 @@ export interface DocContentResponse {
   contentHash: string;
 }
 
+export interface PutDocResponse {
+  relativePath: string;
+  contentHash: string;
+  created: boolean;
+}
+
+export interface UploadAssetResponse {
+  fileName: string;
+  url: string;
+  markdownPath: string;
+  relativePath: string;
+  sizeBytes: number;
+  mimeType: string;
+  contentHash: string;
+}
+
 export interface ReadmeResponse {
   fileName: string;
   content: string;
@@ -182,4 +198,83 @@ export interface ReadmeResponse {
   readOnly: true;
 }
 
-export type WorkspaceTab = 'board' | 'table' | 'overview' | 'docs';
+export type WorkspaceTab =
+  | 'board'
+  | 'table'
+  | 'overview'
+  | 'docs'
+  | 'archive'
+  | 'progress';
+
+export type EditorViewMode = 'split' | 'edit' | 'preview';
+
+export interface HandoffProjectContext {
+  mode: StorageMode;
+  repoPath: string;
+  docsPath: string;
+  canonicalDocsPath: string;
+}
+
+export type SearchResultType =
+  | 'task'
+  | 'archived_task'
+  | 'decision'
+  | 'progress'
+  | 'doc'
+  | 'project';
+
+export interface SearchHit {
+  type: SearchResultType;
+  projectId: string;
+  projectName: string;
+  id: string | null;
+  title: string;
+  relativePath: string;
+  snippet: string;
+  score: number;
+  archived?: boolean;
+  status?: string;
+  priority?: string;
+  milestone?: string;
+  tags?: string[];
+  date?: string;
+  commit?: string | null;
+  progressIndex?: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  total: number;
+  elapsedMs: number;
+  hits: SearchHit[];
+}
+
+export interface UnarchiveTaskResponse {
+  task: {
+    id: string;
+    fileName: string;
+    relativePath: string;
+    archived: false;
+    editState: TaskEditState;
+    contentHash: string;
+    data: TaskFrontmatter;
+  };
+}
+
+export interface CreateProgressEntryResponse {
+  line: string;
+  entry: IndexedProgressEntry | null;
+  progress: {
+    contentHash: string | null;
+    entries: IndexedProgressEntry[];
+  };
+}
+
+export interface WorkspaceFocusTarget {
+  projectId: string;
+  kind: 'task' | 'archived_task' | 'doc' | 'progress';
+  taskId?: string;
+  docPath?: string;
+  progressIndex?: number;
+  token: number;
+}

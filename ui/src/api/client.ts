@@ -1,12 +1,18 @@
 import type {
+  CreateProgressEntryResponse,
   DocContentResponse,
   GitStatus,
   Priority,
   ProjectIndex,
   ProjectSummary,
+  PutDocResponse,
   ReadmeResponse,
+  SearchResponse,
+  SearchResultType,
   StorageMode,
   TaskStatus,
+  UnarchiveTaskResponse,
+  UploadAssetResponse,
 } from '../types/hub';
 
 export class ApiError extends Error {
@@ -42,32 +48,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     },
   });
 
-  const payload = (await response.json().catch(() => ({}))) as Record<
-    string,
-    unknown
-  >;
-
   if (!response.ok) {
-    throw new ApiError(
-      typeof payload.error === 'string'
-        ? payload.error
-        : `Request failed with status ${response.status}`,
-      {
-        status: response.status,
-        code: typeof payload.code === 'string' ? payload.code : undefined,
-        expectedHash:
-          typeof payload.expectedHash === 'string'
-            ? payload.expectedHash
-            : undefined,
-        actualHash:
-          typeof payload.actualHash === 'string'
-            ? payload.actualHash
-            : undefined,
-      },
-    );
+    await parseErrorResponse(response);
   }
 
-  return payload as T;
+  return (await response.json()) as T;
 }
 
 function encodeDocPath(relativePath: string): string {
@@ -75,6 +60,31 @@ function encodeDocPath(relativePath: string): string {
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
+}
+
+async function parseErrorResponse(response: Response): Promise<never> {
+  const payload = (await response.json().catch(() => ({}))) as Record<
+    string,
+    unknown
+  >;
+
+  throw new ApiError(
+    typeof payload.error === 'string'
+      ? payload.error
+      : `Request failed with status ${response.status}`,
+    {
+      status: response.status,
+      code: typeof payload.code === 'string' ? payload.code : undefined,
+      expectedHash:
+        typeof payload.expectedHash === 'string'
+          ? payload.expectedHash
+          : undefined,
+      actualHash:
+        typeof payload.actualHash === 'string'
+          ? payload.actualHash
+          : undefined,
+    },
+  );
 }
 
 export const hubApi = {
@@ -162,6 +172,7 @@ export const hubApi = {
       priority?: Priority;
       milestone?: string | null;
       tags?: string[] | null;
+      depends_on?: string[] | null;
     },
   ) {
     return requestJson<{
@@ -199,6 +210,66 @@ export const hubApi = {
     );
   },
 
+  async unarchiveTask(
+    projectId: string,
+    taskId: string,
+    body: {
+      expectedHash: string;
+      status?: Exclude<TaskStatus, 'done'>;
+    },
+  ): Promise<UnarchiveTaskResponse> {
+    return requestJson<UnarchiveTaskResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/unarchive`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  async addProgressEntry(
+    projectId: string,
+    body: {
+      summary: string;
+      taskId?: string;
+      commit?: string;
+      date?: string;
+    },
+  ): Promise<CreateProgressEntryResponse> {
+    return requestJson<CreateProgressEntryResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/progress`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  async search(
+    params: {
+      q: string;
+      types?: SearchResultType[];
+      projectId?: string;
+      limit?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<SearchResponse> {
+    const qs = new URLSearchParams();
+    qs.set('q', params.q);
+    if (params.types && params.types.length > 0) {
+      qs.set('type', params.types.join(','));
+    }
+    if (params.projectId) {
+      qs.set('project', params.projectId);
+    }
+    if (params.limit !== undefined) {
+      qs.set('limit', String(params.limit));
+    }
+    return requestJson<SearchResponse>(`/api/search?${qs.toString()}`, {
+      signal,
+    });
+  },
+
   async getDoc(
     projectId: string,
     relativePath: string,
@@ -206,6 +277,44 @@ export const hubApi = {
     return requestJson<DocContentResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/docs/${encodeDocPath(relativePath)}`,
     );
+  },
+
+  async putDoc(
+    projectId: string,
+    relativePath: string,
+    body: { content: string; expectedHash: string | null },
+  ): Promise<PutDocResponse> {
+    return requestJson<PutDocResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/docs/${encodeDocPath(relativePath)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  async uploadAsset(
+    projectId: string,
+    file: File,
+    docPath: string,
+  ): Promise<UploadAssetResponse> {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    formData.append('docPath', docPath);
+
+    const response = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/assets`,
+      {
+        method: 'POST',
+        body: formData,
+      },
+    );
+
+    if (!response.ok) {
+      await parseErrorResponse(response);
+    }
+
+    return (await response.json()) as UploadAssetResponse;
   },
 
   async getReadme(projectId: string): Promise<ReadmeResponse> {

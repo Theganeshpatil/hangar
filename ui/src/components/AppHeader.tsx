@@ -1,4 +1,4 @@
-import { Layers } from 'lucide-react';
+import { Layers, Search } from 'lucide-react';
 import type { SseConnectionState } from '../hooks/useHubEvents';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -6,12 +6,14 @@ interface AppHeaderProps {
   projectName?: string;
   sseState: SseConnectionState;
   onNavigateHome: () => void;
+  onOpenSearch: () => void;
 }
 
 export function AppHeader({
   projectName,
   sseState,
   onNavigateHome,
+  onOpenSearch,
 }: AppHeaderProps) {
   const sseLabel =
     sseState === 'live'
@@ -54,6 +56,16 @@ export function AppHeader({
         </nav>
 
         <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label="Search across all projects"
+            className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Search…</span>
+            <kbd className="hangar-kbd">⌘K</kbd>
+          </button>
           <span
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]"
             title={`SSE event stream: ${sseLabel}`}

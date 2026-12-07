@@ -673,6 +673,33 @@ describe('Central Hub HTTP server, watcher & Git indexer', () => {
       "sandbox; default-src 'none'; style-src 'unsafe-inline'",
     );
 
+    // Accept extensionless clipboard blob when MIME type is image/png
+    const blobForm = new FormData();
+    blobForm.append(
+      'file',
+      new File([new Uint8Array([137, 80, 78, 71])], 'clipboard-blob', {
+        type: 'image/png',
+      }),
+    );
+    blobForm.append('docPath', 'decisions/ADR-001-use-filesystem.md');
+
+    const blobUploadRes = await fetch(
+      `${running.url}/api/projects/alpha/assets`,
+      {
+        method: 'POST',
+        body: blobForm,
+      },
+    );
+    expect(blobUploadRes.status).toBe(201);
+    const blobData = (await blobUploadRes.json()) as {
+      fileName: string;
+      markdownPath: string;
+      mimeType: string;
+    };
+    expect(blobData.fileName).toMatch(/^clipboard-blob-[a-f0-9]{6}\.png$/);
+    expect(blobData.markdownPath).toBe(`../assets/${blobData.fileName}`);
+    expect(blobData.mimeType).toBe('image/png');
+
     // Reject disallowed file extension (.html)
     const badForm = new FormData();
     badForm.append(
@@ -937,5 +964,115 @@ describe('Central Hub HTTP server, watcher & Git indexer', () => {
     const port = (running.server.address() as AddressInfo).port;
     const traversalRes = await rawHttpGet(port, '/assets/../../package.json');
     expect(traversalRes.status).toBe(403);
+  });
+
+  it('supports GET /api/search across repos and POST /api/projects/:id/progress with SSE updates', async () => {
+    running = await startHubServer({
+      port: 0,
+      configOptions: { hangarHome },
+      debounceMs: 30,
+      gitPollIntervalMs: 0,
+    });
+
+    sse = new SseTestClient();
+    await sse.connect(`${running.url}/api/events`);
+    await sse.waitFor((ev) => ev.event === 'connected');
+
+    // Seed an active task in alpha and an archived task in beta
+    const alphaTaskRes = await fetch(`${running.url}/api/projects/alpha/tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Cross Repo Telemetry',
+        tags: ['telemetry', 'search'],
+        body: '\n## Goal\n\nCollect zero-token hub metrics.\n',
+      }),
+    });
+    expect(alphaTaskRes.status).toBe(201);
+
+    const betaTaskRes = await fetch(`${running.url}/api/projects/beta/tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Shadow Telemetry Archive',
+        tags: ['telemetry'],
+      }),
+    });
+    const betaCreated = (await betaTaskRes.json()) as {
+      task: { id: string; contentHash: string };
+    };
+    const betaArchRes = await fetch(
+      `${running.url}/api/projects/beta/tasks/${betaCreated.task.id}/archive`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          expectedHash: betaCreated.task.contentHash,
+          note: 'Archived telemetry worker',
+          commit: '99aabb1',
+          archive: true,
+        }),
+      },
+    );
+    expect(betaArchRes.status).toBe(200);
+
+    // Search across both repos
+    const searchRes = await fetch(`${running.url}/api/search?q=telemetry`);
+    expect(searchRes.status).toBe(200);
+    const searchBody = (await searchRes.json()) as {
+      total: number;
+      elapsedMs: number;
+      hits: Array<{ projectId: string; type: string; id: string | null }>;
+    };
+    expect(searchBody.elapsedMs).toBeLessThan(50);
+    expect(searchBody.hits.some((h) => h.projectId === 'alpha' && h.type === 'task')).toBe(true);
+    expect(
+      searchBody.hits.some(
+        (h) => h.projectId === 'beta' && h.type === 'archived_task',
+      ),
+    ).toBe(true);
+    expect(searchBody.hits.some((h) => h.projectId === 'beta' && h.type === 'progress')).toBe(true);
+
+    // Invalid search type returns 400
+    const badTypeRes = await fetch(`${running.url}/api/search?q=telemetry&type=bogus`);
+    expect(badTypeRes.status).toBe(400);
+
+    // Append progress entry via POST /api/projects/:id/progress
+    const progRes = await fetch(`${running.url}/api/projects/alpha/progress`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        summary: 'Verified cross-repo search latency',
+        taskId: 't-001',
+        commit: 'deadc0de',
+      }),
+    });
+    expect(progRes.status).toBe(201);
+    const progPayload = (await progRes.json()) as {
+      line: string;
+      entry: { taskId: string | null; summary: string; commit: string | null };
+      progress: { entries: Array<{ summary: string }> };
+    };
+    expect(progPayload.entry.taskId).toBe('T-001');
+    expect(progPayload.entry.commit).toBe('deadc0de');
+    expect(progPayload.progress.entries[0]?.summary).toBe(
+      'Verified cross-repo search latency',
+    );
+
+    const sseProgEv = await sse.waitFor(
+      (ev) =>
+        ev.event === 'project:updated' &&
+        ev.data.projectId === 'alpha' &&
+        ev.data.kind === 'progress',
+    );
+    expect(sseProgEv.data.relativePath).toBe('progress.md');
+
+    // Empty summary returns 400
+    const emptyProgRes = await fetch(`${running.url}/api/projects/alpha/progress`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ summary: '   ' }),
+    });
+    expect(emptyProgRes.status).toBe(400);
   });
 });

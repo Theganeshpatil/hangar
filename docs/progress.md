@@ -1,5 +1,7 @@
 # Progress Log
 
+- **2026-12-08** — (`T-007`) Shipped Cmd+K cross-repo search (/api/search), split-pane Archive viewer with status-selectable Un-archive modal, and date-grouped Progress Log timeline with Quick Log & raw view (66/66 tests passing)
+- **2026-12-08** — (`T-006`) Shipped split Markdown editor/preview with Mermaid & URL sanitization, clipboard/drag-drop image paste, soft-lock & 409 Conflict reload UX, ADR/doc editing & creation in Docs tab, and 1-Click Agent Handoff (62/62 tests passing)
 - **2026-12-08** — (`T-005`) Implemented React+Vite+Tailwind Fleet Dashboard, Kanban/Table workspace, Docs tree, live SSE updates, and Hub SPA/init support
 - **2026-12-08** — (`T-004`) Implemented Central Hub Hono server on 127.0.0.1, canonical chokidar watcher + config hot-reload, in-memory ProjectIndex, read-only GitStatusReader, REST/SSE API with expectedHash 409 & realpath 403 guards, and hangar ui CLI.
 - **2026-12-08** — (`T-003`) Packaged <60-line Antigravity hangar skill, global rule template, install guide, and contract tests.
