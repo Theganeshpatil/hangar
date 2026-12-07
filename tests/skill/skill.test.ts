@@ -43,6 +43,12 @@ describe('Antigravity skill and rule template contract (T-003)', () => {
     expect(raw).toContain('in_progress');
     expect(raw).toContain('## Implementation Notes');
     expect(raw).toContain('hangar done');
+
+    // Context hygiene, doc path rules, and 1:1 per-task commits
+    expect(raw).toMatch(/Skip `hangar list`/i);
+    expect(raw).toContain('file://');
+    expect(raw).toContain('walkthrough.md');
+    expect(raw).toContain('1:1');
   });
 
   it('validates skill/GEMINI.md.example rule template', async () => {

@@ -38,15 +38,15 @@ export function resolveTaskHandoffPath(
 
 /**
  * Generates the exact 1-Click Agent Handoff prompt instructing the agent to read
- * the mode-accurate task spec, implement it, verify criteria, fill Implementation Notes,
- * and run `hangar done T-NNN`.
+ * the mode-accurate task spec, confirm open design choices before coding if sparse,
+ * implement it, verify criteria, fill Implementation Notes, and run `hangar done T-NNN`.
  */
 export function buildAgentHandoffPrompt(
   project: HandoffProjectContext,
   task: { id: string; relativePath: string },
 ): string {
   const taskPath = resolveTaskHandoffPath(project, task);
-  return `Read ${taskPath}, implement it, verify acceptance criteria, fill Implementation Notes, and run hangar done ${task.id}.`;
+  return `Read ${taskPath}. If the spec is sparse or has open design choices, confirm them with me first and update the spec before coding; then implement, verify acceptance criteria, fill Implementation Notes, and run hangar done ${task.id}.`;
 }
 
 function legacyCopy(text: string): boolean {

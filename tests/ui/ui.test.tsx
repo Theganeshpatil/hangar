@@ -932,7 +932,7 @@ describe('Hangar Web UI', () => {
     fireEvent.click(handoffBtn);
     await waitFor(() => {
       expect(writeTextMock).toHaveBeenCalledWith(
-        'Read docs/tasks/T-001-first-task.md, implement it, verify acceptance criteria, fill Implementation Notes, and run hangar done T-001.',
+        'Read docs/tasks/T-001-first-task.md. If the spec is sparse or has open design choices, confirm them with me first and update the spec before coding; then implement, verify acceptance criteria, fill Implementation Notes, and run hangar done T-001.',
       );
     });
 

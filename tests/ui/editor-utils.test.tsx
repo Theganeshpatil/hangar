@@ -110,7 +110,7 @@ describe('UI handoff prompt builder', () => {
         task,
       ),
     ).toBe(
-      'Read docs/tasks/T-006-rich-editor.md, implement it, verify acceptance criteria, fill Implementation Notes, and run hangar done T-006.',
+      'Read docs/tasks/T-006-rich-editor.md. If the spec is sparse or has open design choices, confirm them with me first and update the spec before coding; then implement, verify acceptance criteria, fill Implementation Notes, and run hangar done T-006.',
     );
 
     expect(
@@ -138,7 +138,7 @@ describe('UI handoff prompt builder', () => {
         task,
       ),
     ).toBe(
-      'Read .hangar/tasks/T-006-rich-editor.md, implement it, verify acceptance criteria, fill Implementation Notes, and run hangar done T-006.',
+      'Read .hangar/tasks/T-006-rich-editor.md. If the spec is sparse or has open design choices, confirm them with me first and update the spec before coding; then implement, verify acceptance criteria, fill Implementation Notes, and run hangar done T-006.',
     );
   });
 
@@ -154,7 +154,7 @@ describe('UI handoff prompt builder', () => {
         task,
       ),
     ).toBe(
-      'Read /Users/dev/.hangar/shadow/secret-app/tasks/T-006-rich-editor.md, implement it, verify acceptance criteria, fill Implementation Notes, and run hangar done T-006.',
+      'Read /Users/dev/.hangar/shadow/secret-app/tasks/T-006-rich-editor.md. If the spec is sparse or has open design choices, confirm them with me first and update the spec before coding; then implement, verify acceptance criteria, fill Implementation Notes, and run hangar done T-006.',
     );
   });
 });
