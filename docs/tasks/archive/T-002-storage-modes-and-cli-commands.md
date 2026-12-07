@@ -1,13 +1,14 @@
 ---
 id: T-002
 title: Storage modes and core hangar CLI commands
-status: not_started
+status: done
 priority: high
 milestone: "M1: Core & CLI"
 tags: [cli, storage]
 depends_on: [T-001]
 created: 2026-12-08
 updated: 2026-12-08
+completed: 2026-12-08
 ---
 
 ## Goal & Context
@@ -31,11 +32,13 @@ Build the `hangar` CLI covering all three storage modes (`in-repo`, `shadow`, `s
 
 ## Acceptance Criteria
 
-- [ ] `hangar init` works cleanly in temp git repos for all three modes, and `git status --porcelain` remains empty in `shadow` and `shadow-symlink` modes.
-- [ ] `hangar list` parses frontmatter only without loading task bodies.
-- [ ] `hangar done` archives the task, rewrites asset paths, and updates `progress.md` atomically.
-- [ ] Integration tests cover `init`, `import`, `new`, `list`, `status`, `done`, and `log`.
+- [x] `hangar init` works cleanly in temp git repos for all three modes, and `git status --porcelain` remains empty in `shadow` and `shadow-symlink` modes.
+- [x] `hangar list` parses frontmatter only without loading task bodies.
+- [x] `hangar done` archives the task, rewrites asset paths, and updates `progress.md` atomically.
+- [x] Integration tests cover `init`, `import`, `new`, `list`, `status`, `done`, and `log`.
 
 ## Implementation Notes
 
-<!-- Filled when task is completed -->
+- Added shared core storage, progress log, and task workflow operations (`src/core/storage.ts`, `src/core/progress.ts`, `src/core/operations.ts`, plus `applyFrontmatterPatch` in `src/core/frontmatter.ts`).
+- Implemented `hangar` CLI via `commander` (`src/cli/program.ts`, `src/cli/format.ts`, `src/cli/index.ts`) supporting `init`, `import`, `list`, `new`, `show`, `status`, `done`, and `log`.
+- Verified with `tests/core/storage.test.ts` and `tests/cli/cli.test.ts`, linked globally via `npm link`, and dogfooded on this repository (`hangar import .` + `hangar done T-001` + `hangar done T-002`).
