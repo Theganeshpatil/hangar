@@ -730,3 +730,41 @@ dialog.hangar-dialog::backdrop {
     transition: none;
   }
 }
+
+/* Collapsible milestone swimlanes */
+.hangar-swimlane-summary {
+  list-style: none;
+}
+
+.hangar-swimlane-summary::-webkit-details-marker {
+  display: none;
+}
+
+.hangar-swimlane-chevron {
+  transform: rotate(-90deg);
+}
+
+.hangar-swimlane[open] > .hangar-swimlane-summary .hangar-swimlane-chevron {
+  transform: rotate(0deg);
+}
+
+.hangar-swimlane::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.hangar-swimlane:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hangar-swimlane-chevron {
+    transition: transform 150ms ease;
+  }
+
+  .hangar-swimlane::details-content {
+    transition: block-size 220ms ease-in-out, content-visibility 220ms ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}

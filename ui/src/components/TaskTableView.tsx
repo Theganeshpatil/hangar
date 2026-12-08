@@ -6,7 +6,6 @@ import {
   ArrowUpDown,
   Lock,
   Plus,
-  Search,
   Unlock,
 } from 'lucide-react';
 import type {
@@ -16,12 +15,19 @@ import type {
   TaskStatus,
 } from '../types/hub';
 import { formatTaskStatusLabel, parseTaskNumericId } from '../utils/format';
+import { filterTasks, type TaskFilterState } from '../utils/taskFilters';
 import { PriorityBadge, TaskStatusBadge } from './Badges';
 import { CopyHandoffButton } from './CopyHandoffButton';
+import { TaskFilterBar } from './TaskFilterBar';
 
 interface TaskTableViewProps {
   project: HandoffProjectContext;
   tasks: IndexedTask[];
+  filters: TaskFilterState;
+  statusFilter: 'all' | TaskStatus;
+  onChangeFilters: (next: TaskFilterState) => void;
+  onChangeStatusFilter: (next: 'all' | TaskStatus) => void;
+  onClearFilters: () => void;
   unlockedTaskIds: ReadonlySet<string>;
   busyTaskIds: ReadonlySet<string>;
   onUnlockTask: (taskId: string) => void;
@@ -54,6 +60,11 @@ const ALL_STATUSES: TaskStatus[] = [
 export function TaskTableView({
   project,
   tasks,
+  filters,
+  statusFilter,
+  onChangeFilters,
+  onChangeStatusFilter,
+  onClearFilters,
   unlockedTaskIds,
   busyTaskIds,
   onUnlockTask,
@@ -62,11 +73,6 @@ export function TaskTableView({
   onCreateTask,
   onRequestArchive,
 }: TaskTableViewProps) {
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
-  const [priorityFilter, setPriorityFilter] = useState<'all' | Priority>('all');
-  const [milestoneFilter, setMilestoneFilter] = useState<string>('all');
-  const [tagFilter, setTagFilter] = useState<string>('all');
   const [sortField, setSortField] = useState<SortField>('id');
   const [sortAsc, setSortAsc] = useState(true);
   const [sortAnnouncement, setSortAnnouncement] = useState('');
@@ -79,54 +85,8 @@ export function TaskTableView({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const milestones = useMemo(() => {
-    const set = new Set<string>();
-    for (const t of tasks) {
-      if (t.data.milestone) {
-        set.add(t.data.milestone);
-      }
-    }
-    return [...set].sort();
-  }, [tasks]);
-
-  const tags = useMemo(() => {
-    const set = new Set<string>();
-    for (const t of tasks) {
-      for (const tag of t.data.tags ?? []) {
-        set.add(tag);
-      }
-    }
-    return [...set].sort();
-  }, [tasks]);
-
   const filteredAndSorted = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = tasks.filter((task) => {
-      if (statusFilter !== 'all' && task.data.status !== statusFilter) {
-        return false;
-      }
-      if (priorityFilter !== 'all' && task.data.priority !== priorityFilter) {
-        return false;
-      }
-      if (
-        milestoneFilter !== 'all' &&
-        task.data.milestone !== milestoneFilter
-      ) {
-        return false;
-      }
-      if (tagFilter !== 'all' && !(task.data.tags ?? []).includes(tagFilter)) {
-        return false;
-      }
-      if (!q) {
-        return true;
-      }
-      return (
-        task.id.toLowerCase().includes(q) ||
-        task.data.title.toLowerCase().includes(q) ||
-        (task.data.milestone ?? '').toLowerCase().includes(q) ||
-        (task.data.tags ?? []).some((t) => t.toLowerCase().includes(q))
-      );
-    });
+    const filtered = filterTasks(tasks, filters, statusFilter);
 
     return [...filtered].sort((a, b) => {
       let cmp = 0;
@@ -141,16 +101,7 @@ export function TaskTableView({
       }
       return sortAsc ? cmp : -cmp;
     });
-  }, [
-    tasks,
-    search,
-    statusFilter,
-    priorityFilter,
-    milestoneFilter,
-    tagFilter,
-    sortField,
-    sortAsc,
-  ]);
+  }, [tasks, filters, statusFilter, sortField, sortAsc]);
 
   const toggleSort = (field: SortField, label: string) => {
     const nextAsc = sortField === field ? !sortAsc : field === 'id';
@@ -210,103 +161,17 @@ export function TaskTableView({
     }
   };
 
-  const hasActiveFilters =
-    search.trim() !== '' ||
-    statusFilter !== 'all' ||
-    priorityFilter !== 'all' ||
-    milestoneFilter !== 'all' ||
-    tagFilter !== 'all';
-
   return (
     <div className="space-y-4">
-      {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search ID, title, milestone, tag…"
-            aria-label="Filter tasks"
-            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-          />
-        </div>
-
-        <select
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) =>
-            setStatusFilter(e.target.value as 'all' | TaskStatus)
-          }
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">All statuses</option>
-          {ALL_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {formatTaskStatusLabel(s)}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter by priority"
-          value={priorityFilter}
-          onChange={(e) =>
-            setPriorityFilter(e.target.value as 'all' | Priority)
-          }
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">All priorities</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-
-        <select
-          aria-label="Filter by milestone"
-          value={milestoneFilter}
-          onChange={(e) => setMilestoneFilter(e.target.value)}
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">All milestones</option>
-          {milestones.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter by tag"
-          value={tagFilter}
-          onChange={(e) => setTagFilter(e.target.value)}
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-        >
-          <option value="all">All tags</option>
-          {tags.map((t) => (
-            <option key={t} value={t}>
-              #{t}
-            </option>
-          ))}
-        </select>
-
-        {hasActiveFilters ? (
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setStatusFilter('all');
-              setPriorityFilter('all');
-              setMilestoneFilter('all');
-              setTagFilter('all');
-            }}
-            className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-          >
-            Clear
-          </button>
-        ) : null}
-      </div>
+      <TaskFilterBar
+        tasks={tasks}
+        filters={filters}
+        filteredCount={filteredAndSorted.length}
+        statusFilter={statusFilter}
+        onChangeFilters={onChangeFilters}
+        onChangeStatusFilter={onChangeStatusFilter}
+        onClearFilters={onClearFilters}
+      />
 
       {/* Inline + New Task Form */}
       <form

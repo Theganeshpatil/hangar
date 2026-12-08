@@ -11,6 +11,11 @@ import {
 import type { ProjectSummary, StorageMode } from '../types/hub';
 import { formatRelativeTimestamp } from '../utils/format';
 import {
+  getFleetLayoutPreference,
+  setFleetLayoutPreference,
+  type FleetLayout,
+} from '../utils/preferences';
+import {
   GitStatusBadges,
   PriorityBadge,
   ProjectStatusBadge,
@@ -43,9 +48,16 @@ export function FleetDashboard({
 }: FleetDashboardProps) {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | StorageMode>('all');
-  const [layout, setLayout] = useState<'cards' | 'table'>('cards');
+  const [layout, setLayout] = useState<FleetLayout>(
+    () => getFleetLayoutPreference() ?? 'cards',
+  );
   const [importOpen, setImportOpen] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+
+  const handleSelectLayout = (next: FleetLayout) => {
+    setLayout(next);
+    setFleetLayoutPreference(next);
+  };
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -214,7 +226,7 @@ export function FleetDashboard({
         >
           <button
             type="button"
-            onClick={() => setLayout('cards')}
+            onClick={() => handleSelectLayout('cards')}
             aria-pressed={layout === 'cards'}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               layout === 'cards'
@@ -227,7 +239,7 @@ export function FleetDashboard({
           </button>
           <button
             type="button"
-            onClick={() => setLayout('table')}
+            onClick={() => handleSelectLayout('table')}
             aria-pressed={layout === 'table'}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               layout === 'table'

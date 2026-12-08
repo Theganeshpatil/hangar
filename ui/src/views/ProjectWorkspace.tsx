@@ -51,6 +51,10 @@ import {
   hasOpenModalDialog,
   isShortcutTargetEditable,
 } from '../utils/keyboard';
+import {
+  DEFAULT_TASK_FILTERS,
+  type TaskFilterState,
+} from '../utils/taskFilters';
 
 interface ProjectWorkspaceProps {
   project: ProjectIndex | null;
@@ -116,6 +120,18 @@ export function ProjectWorkspace({
   const localFocusSeqRef = useRef(0);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [refreshingGit, setRefreshingGit] = useState(false);
+  const [taskFilters, setTaskFilters] = useState<TaskFilterState>(
+    DEFAULT_TASK_FILTERS,
+  );
+  const [tableStatusFilter, setTableStatusFilter] = useState<
+    'all' | TaskStatus
+  >('all');
+
+  const projectId = project?.entry.id ?? null;
+  useEffect(() => {
+    setTaskFilters(DEFAULT_TASK_FILTERS);
+    setTableStatusFilter('all');
+  }, [projectId]);
 
   const lastHandledTaskFocusTokenRef = useRef<number>(0);
 
@@ -248,7 +264,7 @@ export function ProjectWorkspace({
 
   const handlePatchTask = async (
     task: IndexedTask,
-    patch: { status?: TaskStatus; priority?: Priority },
+    patch: { status?: TaskStatus; priority?: Priority; milestone?: string | null },
   ) => {
     if (!project) {
       return;
@@ -267,6 +283,9 @@ export function ProjectWorkspace({
                 ...t.data,
                 ...(patch.status ? { status: patch.status } : {}),
                 ...(patch.priority ? { priority: patch.priority } : {}),
+                ...(patch.milestone !== undefined
+                  ? { milestone: patch.milestone ?? undefined }
+                  : {}),
               },
             }
           : t,
@@ -304,9 +323,17 @@ export function ProjectWorkspace({
             : t,
         ),
       }));
-      if (patch.status) {
+      if (patch.status && patch.milestone !== undefined) {
+        toast.success(
+          `Moved ${task.id} to ${formatTaskStatusLabel(patch.status)} · ${patch.milestone ?? 'Unassigned'}`,
+        );
+      } else if (patch.status) {
         toast.success(
           `Moved ${task.id} to ${formatTaskStatusLabel(patch.status)}`,
+        );
+      } else if (patch.milestone !== undefined) {
+        toast.success(
+          `Moved ${task.id} to ${patch.milestone ?? 'Unassigned'}`,
         );
       } else if (patch.priority) {
         toast.success(`Updated ${task.id} priority to ${patch.priority}`);
@@ -728,6 +755,12 @@ export function ProjectWorkspace({
           <KanbanBoard
             project={handoffProject}
             tasks={project.tasks}
+            filters={taskFilters}
+            onChangeFilters={setTaskFilters}
+            onClearFilters={() => {
+              setTaskFilters(DEFAULT_TASK_FILTERS);
+              setTableStatusFilter('all');
+            }}
             unlockedTaskIds={unlockedTaskIds}
             busyTaskIds={busyTaskIds}
             onUnlockTask={handleUnlockTask}
@@ -735,12 +768,21 @@ export function ProjectWorkspace({
             onMoveStatus={(task, status) =>
               handlePatchTask(task, { status })
             }
+            onMoveTask={(task, patch) => handlePatchTask(task, patch)}
             onRequestArchive={(task) => setArchiveTarget(task)}
           />
         ) : activeTab === 'table' ? (
           <TaskTableView
             project={handoffProject}
             tasks={project.tasks}
+            filters={taskFilters}
+            statusFilter={tableStatusFilter}
+            onChangeFilters={setTaskFilters}
+            onChangeStatusFilter={setTableStatusFilter}
+            onClearFilters={() => {
+              setTaskFilters(DEFAULT_TASK_FILTERS);
+              setTableStatusFilter('all');
+            }}
             unlockedTaskIds={unlockedTaskIds}
             busyTaskIds={busyTaskIds}
             onUnlockTask={handleUnlockTask}

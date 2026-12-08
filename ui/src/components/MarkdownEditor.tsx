@@ -31,6 +31,10 @@ import { ApiError, hubApi } from '../api/client';
 import type { EditorViewMode } from '../types/hub';
 import { splitFrontmatter } from '../utils/frontmatter';
 import { copyTextToClipboard } from '../utils/handoff';
+import {
+  getEditorViewModePreference,
+  setEditorViewModePreference,
+} from '../utils/preferences';
 import { MarkdownView } from './MarkdownView';
 import { useToast } from './ToastStack';
 
@@ -168,7 +172,9 @@ export function MarkdownEditor({
   onNavigateRelative,
 }: MarkdownEditorProps) {
   const toast = useToast();
-  const [viewMode, setViewMode] = useState<EditorViewMode>(defaultViewMode);
+  const [viewMode, setViewMode] = useState<EditorViewMode>(
+    () => getEditorViewModePreference() ?? defaultViewMode,
+  );
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -183,8 +189,15 @@ export function MarkdownEditor({
 
   const previewId = useId();
 
+  const handleSelectViewMode = (next: EditorViewMode) => {
+    setViewMode(next);
+    setEditorViewModePreference(next);
+  };
+
   useEffect(() => {
-    setViewMode(defaultViewMode);
+    if (getEditorViewModePreference() === null) {
+      setViewMode(defaultViewMode);
+    }
   }, [defaultViewMode]);
 
   const prevRawYamlModeRef = useRef(rawYamlMode);
@@ -521,7 +534,7 @@ export function MarkdownEditor({
               <button
                 type="button"
                 aria-pressed={viewMode === 'edit'}
-                onClick={() => setViewMode('edit')}
+                onClick={() => handleSelectViewMode('edit')}
                 className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium"
               >
                 <Pencil aria-hidden="true" className="h-3 w-3" />
@@ -530,7 +543,7 @@ export function MarkdownEditor({
               <button
                 type="button"
                 aria-pressed={viewMode === 'split'}
-                onClick={() => setViewMode('split')}
+                onClick={() => handleSelectViewMode('split')}
                 className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium"
               >
                 <Columns2 aria-hidden="true" className="h-3 w-3" />
@@ -539,7 +552,7 @@ export function MarkdownEditor({
               <button
                 type="button"
                 aria-pressed={viewMode === 'preview'}
-                onClick={() => setViewMode('preview')}
+                onClick={() => handleSelectViewMode('preview')}
                 className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium"
               >
                 <Eye aria-hidden="true" className="h-3 w-3" />

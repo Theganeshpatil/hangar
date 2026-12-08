@@ -225,6 +225,11 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('Hangar Web UI', () => {
   beforeEach(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      // ignore in restricted environments
+    }
     window.history.replaceState(null, '', '/');
     MockEventSource.instances = [];
     vi.stubGlobal('EventSource', MockEventSource);
@@ -251,6 +256,11 @@ describe('Hangar Web UI', () => {
 
   afterEach(() => {
     cleanup();
+    try {
+      localStorage.clear();
+    } catch {
+      // ignore in restricted environments
+    }
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -2513,6 +2523,474 @@ describe('Hangar Web UI', () => {
       within(screen.getByRole('dialog')).getByRole('heading', {
         name: 'Keyboard Shortcuts',
       }),
+    ).toBeInTheDocument();
+  });
+
+  it('shares Board and Table filters, resets on project switch, and keeps status filter Table-only', async () => {
+    const projectOne = makeSampleProjectIndex({
+      tasks: [
+        ...makeSampleProjectIndex().tasks,
+        {
+          id: 'T-004',
+          fileName: 'T-004-unassigned-task.md',
+          relativePath: 'tasks/T-004-unassigned-task.md',
+          archived: false,
+          editState: 'editable',
+          contentHash: 'hash-t004',
+          data: {
+            id: 'T-004',
+            title: 'Unassigned Cleanup',
+            status: 'blocked',
+            priority: 'high',
+            tags: ['cleanup'],
+            created: '2026-12-08',
+            updated: '2026-12-08',
+          },
+          body: '',
+        },
+      ],
+    });
+
+    const projectTwo = makeSampleProjectIndex({
+      entry: {
+        id: 'api-service',
+        name: 'API Service',
+        repoPath: '/Users/dev/api-service',
+        docsPath: '/Users/dev/api-service/docs',
+        mode: 'in-repo',
+        addedAt: '2026-12-08T01:00:00Z',
+      },
+      projectDoc: {
+        data: {
+          id: 'api-service',
+          name: 'API Service',
+          status: 'active',
+          priority: 'medium',
+          created: '2026-12-08',
+          updated: '2026-12-08',
+        },
+        body: '',
+        contentHash: 'api-proj',
+      },
+      tasks: [
+        {
+          id: 'T-010',
+          fileName: 'T-010-api-task.md',
+          relativePath: 'tasks/T-010-api-task.md',
+          archived: false,
+          editState: 'editable',
+          contentHash: 'hash-t010',
+          data: {
+            id: 'T-010',
+            title: 'API Gateway Route',
+            status: 'not_started',
+            priority: 'low',
+            created: '2026-12-08',
+            updated: '2026-12-08',
+          },
+          body: '',
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({
+          projects: [
+            makeSampleSummary(),
+            makeSampleSummary({ id: 'api-service', name: 'API Service' }),
+          ],
+        });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectOne });
+      }
+      if (url === '/api/projects/api-service') {
+        return jsonResponse({ project: projectTwo });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    const openBoardButtons = await screen.findAllByRole('button', {
+      name: 'Open Board',
+    });
+    fireEvent.click(openBoardButtons[0]!);
+
+    expect(await screen.findByText('First Backlog Task')).toBeInTheDocument();
+    expect(screen.getByText('Unassigned Cleanup')).toBeInTheDocument();
+
+    // Filter on Board by Unassigned milestone
+    fireEvent.change(screen.getByLabelText('Filter by milestone'), {
+      target: { value: '__unassigned__' },
+    });
+    expect(screen.getByText('Showing 1 of 4')).toBeInTheDocument();
+    expect(screen.getByText('Unassigned Cleanup')).toBeInTheDocument();
+    expect(screen.queryByText('First Backlog Task')).not.toBeInTheDocument();
+
+    // Switch to Table: shared milestone filter is preserved
+    fireEvent.click(screen.getByRole('tab', { name: /^Table\b/i }));
+    expect(screen.getByLabelText('Filter by milestone')).toHaveValue(
+      '__unassigned__',
+    );
+    expect(screen.getByText('Unassigned Cleanup')).toBeInTheDocument();
+    expect(screen.queryByText('First Backlog Task')).not.toBeInTheDocument();
+
+    // Clear, then filter by priority + tag + search across Board <-> Table
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByText('First Backlog Task')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filter by priority'), {
+      target: { value: 'high' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter by tag'), {
+      target: { value: 'core' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter tasks'), {
+      target: { value: 'Backlog' },
+    });
+    fireEvent.change(screen.getByLabelText('Filter by status'), {
+      target: { value: 'done' },
+    });
+    expect(screen.getByText('No tasks match the current filters.')).toBeInTheDocument();
+
+    // Switch back to Board: Table's status=done filter does NOT apply to Board,
+    // while priority=high + tag=core + search=Backlog remain active
+    fireEvent.click(screen.getByRole('tab', { name: /^Board\b/i }));
+    expect(screen.getByText('First Backlog Task')).toBeInTheDocument();
+    expect(screen.queryByText('Agent Working Task')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Not Started column' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Blocked column' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1 of 4')).toBeInTheDocument();
+
+    // Navigating to another project resets shared filters
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Back to Fleet Dashboard' }),
+    );
+    const fleetOpenButtons = await screen.findAllByRole('button', {
+      name: 'Open Board',
+    });
+    fireEvent.click(fleetOpenButtons[1]!);
+    expect(await screen.findByText('API Gateway Route')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter tasks')).toHaveValue('');
+    expect(screen.getByLabelText('Filter by priority')).toHaveValue('all');
+  });
+
+  it('supports collapsible Milestone swimlanes, filtered empty-lane hiding, and cross-lane drag-and-drop PATCH', async () => {
+    let projectState = makeSampleProjectIndex({
+      tasks: [
+        ...makeSampleProjectIndex().tasks,
+        {
+          id: 'T-004',
+          fileName: 'T-004-unassigned-task.md',
+          relativePath: 'tasks/T-004-unassigned-task.md',
+          archived: false,
+          editState: 'editable',
+          contentHash: 'hash-t004',
+          data: {
+            id: 'T-004',
+            title: 'Unassigned Task',
+            status: 'not_started',
+            priority: 'low',
+            created: '2026-12-08',
+            updated: '2026-12-08',
+          },
+          body: '',
+        },
+      ],
+    });
+
+    const patchBodies: Array<{
+      taskId: string;
+      expectedHash: string;
+      status?: string;
+      milestone?: string | null;
+    }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      const patchMatch = /^\/api\/projects\/hangar\/tasks\/(T-\d+)$/.exec(url);
+      if (patchMatch?.[1] && init?.method === 'PATCH') {
+        const taskId = patchMatch[1];
+        const body = JSON.parse(String(init.body)) as {
+          expectedHash: string;
+          status?: 'not_started' | 'in_progress' | 'blocked' | 'done';
+          milestone?: string | null;
+        };
+        patchBodies.push({ taskId, ...body });
+        projectState = {
+          ...projectState,
+          tasks: projectState.tasks.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  contentHash: `${t.contentHash}-v2`,
+                  data: {
+                    ...t.data,
+                    ...(body.status ? { status: body.status } : {}),
+                    ...(body.milestone !== undefined
+                      ? { milestone: body.milestone ?? undefined }
+                      : {}),
+                  },
+                }
+              : t,
+          ),
+        };
+        return jsonResponse({
+          task: projectState.tasks.find((t) => t.id === taskId),
+        });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+    expect(await screen.findByText('First Backlog Task')).toBeInTheDocument();
+
+    // Switch Group by to Milestone
+    const groupToggle = screen.getByRole('group', { name: 'Group board by' });
+    fireEvent.click(within(groupToggle).getByRole('button', { name: 'Milestone' }));
+
+    const findLane = (label: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLDetailsElement>('details[data-milestone-lane]'),
+      ).find((el) => el.getAttribute('data-milestone-lane') === label);
+
+    const m1Lane = findLane('M1: Core')!;
+    const m2Lane = findLane('M2: Hub & Web UI')!;
+    const unassignedLane = findLane('Unassigned')!;
+
+    expect(m1Lane).toBeInTheDocument();
+    expect(m2Lane).toBeInTheDocument();
+    expect(unassignedLane).toBeInTheDocument();
+    expect(m1Lane).toHaveAttribute('open');
+    expect(within(m1Lane).getByText('0/1 done')).toBeInTheDocument();
+    expect(within(m2Lane).getByText('1/2 done')).toBeInTheDocument();
+    expect(within(unassignedLane).getByText('0/1 done')).toBeInTheDocument();
+
+    // Single lane toggle and Collapse all / Expand all
+    fireEvent.click(m1Lane.querySelector('summary')!);
+    expect(m1Lane).not.toHaveAttribute('open');
+    const toggleAllBtn = screen.getByRole('button', { name: 'Expand all' });
+    expect(toggleAllBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggleAllBtn);
+    expect(m1Lane).toHaveAttribute('open');
+    expect(screen.getByRole('button', { name: 'Collapse all' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(m1Lane).not.toHaveAttribute('open');
+    expect(m2Lane).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(m1Lane).toHaveAttribute('open');
+
+    // Filtering hides 0-match swimlanes
+    fireEvent.change(screen.getByLabelText('Filter by priority'), {
+      target: { value: 'high' },
+    });
+    expect(findLane('M1: Core')).toBeInTheDocument();
+    expect(findLane('M2: Hub & Web UI')).toBeUndefined();
+    expect(findLane('Unassigned')).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+
+    const makeDataTransfer = () => ({
+      data: {} as Record<string, string>,
+      setData(key: string, val: string) {
+        this.data[key] = val;
+      },
+      getData(key: string) {
+        return this.data[key] ?? '';
+      },
+      effectAllowed: 'move',
+      dropEffect: 'move',
+    });
+
+    // Soft-locked T-002 cannot be dragged into another lane
+    const t002Card = screen.getByText('Agent Working Task').closest('article')!;
+    expect(t002Card).toHaveAttribute('data-locked', 'true');
+    expect(t002Card).toHaveAttribute('draggable', 'false');
+
+    // Drag T-001 from M1: Core to M2: Hub & Web UI — Done column -> updates status + milestone in one PATCH
+    const dt1 = makeDataTransfer();
+    const t001Card = screen.getByText('First Backlog Task').closest('article')!;
+    fireEvent.dragStart(t001Card, { dataTransfer: dt1 });
+    const m2DoneCol = screen.getByRole('region', {
+      name: 'M2: Hub & Web UI — Done column',
+    });
+    fireEvent.dragOver(m2DoneCol, { dataTransfer: dt1 });
+    fireEvent.drop(m2DoneCol, { dataTransfer: dt1 });
+
+    await waitFor(() => {
+      expect(patchBodies.length).toBe(1);
+    });
+    expect(patchBodies[0]).toEqual({
+      taskId: 'T-001',
+      expectedHash: 'hash-t001',
+      status: 'done',
+      milestone: 'M2: Hub & Web UI',
+    });
+
+    // Drag T-003 from M2: Hub & Web UI (done) to Unassigned — Not Started column -> clears milestone (null)
+    const dt2 = makeDataTransfer();
+    const t003Card = screen.getByText('Ready To Archive').closest('article')!;
+    fireEvent.dragStart(t003Card, { dataTransfer: dt2 });
+    const unassignedNotStartedCol = screen.getByRole('region', {
+      name: 'Unassigned — Not Started column',
+    });
+    fireEvent.dragOver(unassignedNotStartedCol, { dataTransfer: dt2 });
+    fireEvent.drop(unassignedNotStartedCol, { dataTransfer: dt2 });
+
+    await waitFor(() => {
+      expect(patchBodies.length).toBe(2);
+    });
+    expect(patchBodies[1]).toEqual({
+      taskId: 'T-003',
+      expectedHash: 'hash-t003',
+      status: 'not_started',
+      milestone: null,
+    });
+  });
+
+  it('persists Fleet layout, Board grouping, and MarkdownEditor view mode via localStorage and degrades safely when storage throws', async () => {
+    const projectState = makeSampleProjectIndex();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url === '/api/projects/hangar/docs/tasks/T-001-first-task.md') {
+        return jsonResponse({
+          relativePath: 'tasks/T-001-first-task.md',
+          content:
+            '---\nid: T-001\ntitle: First Backlog Task\nstatus: not_started\npriority: high\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\nBody\n',
+          contentHash: 'hash-t001',
+        });
+      }
+      if (url === '/api/projects/hangar/docs/tasks/T-002-active-agent-task.md') {
+        return jsonResponse({
+          relativePath: 'tasks/T-002-active-agent-task.md',
+          content:
+            '---\nid: T-002\ntitle: Agent Working Task\nstatus: in_progress\npriority: medium\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\nLocked body\n',
+          contentHash: 'hash-t002',
+        });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. FleetDashboard layout persistence
+    const fleetView = render(<App />);
+    const tableBtn = await screen.findByRole('button', { name: 'Table' });
+    fireEvent.click(tableBtn);
+    expect(tableBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('hangar.ui.fleetLayout')).toBe('table');
+    expect(
+      screen.getByRole('region', { name: 'Registered projects table' }),
+    ).toBeInTheDocument();
+
+    fleetView.unmount();
+
+    const fleetReloaded = render(<App />);
+    expect(
+      await screen.findByRole('region', { name: 'Registered projects table' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Table' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fleetReloaded.unmount();
+
+    // 2. Board grouping & MarkdownEditor view mode persistence
+    window.history.replaceState(null, '', '/projects/hangar');
+    const boardView = render(<App />);
+    expect(await screen.findByText('First Backlog Task')).toBeInTheDocument();
+
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Group board by' })).getByRole(
+        'button',
+        { name: 'Milestone' },
+      ),
+    );
+    expect(localStorage.getItem('hangar.ui.boardGroupBy')).toBe('milestone');
+
+    // Open editable T-001 and select Edit mode
+    fireEvent.click(screen.getByText('First Backlog Task'));
+    await screen.findByLabelText('Markdown editor for T-001');
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Edit$/i }));
+    expect(localStorage.getItem('hangar.ui.editorViewMode')).toBe('edit');
+    expect(
+      within(dialog).queryByLabelText('Markdown preview'),
+    ).not.toBeInTheDocument();
+
+    boardView.unmount();
+
+    // Remount on project board: Milestone grouping & Edit mode are restored
+    render(<App />);
+    expect(await screen.findByText('First Backlog Task')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('group', { name: 'Group board by' })).getByRole(
+        'button',
+        { name: 'Milestone' },
+      ),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      document.querySelector('details[data-milestone-lane="M1: Core"]'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('First Backlog Task'));
+    await screen.findByLabelText('Markdown editor for T-001');
+    const reopenedDialog = screen.getByRole('dialog');
+    expect(
+      within(reopenedDialog).getByRole('button', { name: /^Edit$/i }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      within(reopenedDialog).queryByLabelText('Markdown preview'),
+    ).not.toBeInTheDocument();
+
+    // Read-only soft-locked task stays in preview despite stored 'edit' preference
+    fireEvent.click(
+      within(reopenedDialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    fireEvent.click(screen.getByText('Agent Working Task'));
+    expect(
+      await screen.findByLabelText('Markdown preview'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Markdown editor for T-002'),
+    ).not.toBeInTheDocument();
+
+    cleanup();
+
+    // 3. Restricted localStorage (SecurityError) degrades gracefully
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+
+    window.history.replaceState(null, '', '/');
+    render(<App />);
+    const cardsBtn = await screen.findByRole('button', { name: 'Cards' });
+    expect(cardsBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(
+      screen.getByRole('region', { name: 'Registered projects table' }),
     ).toBeInTheDocument();
   });
 });
