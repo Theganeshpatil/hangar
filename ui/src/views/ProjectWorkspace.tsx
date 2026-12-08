@@ -98,6 +98,11 @@ export function ProjectWorkspace({
     key: string;
     afterSearchToken: number;
   } | null>(null);
+  const [localDocFocus, setLocalDocFocus] = useState<{
+    docPath: string;
+    key: string;
+    afterSearchToken: number;
+  } | null>(null);
   const localFocusSeqRef = useRef(0);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [refreshingGit, setRefreshingGit] = useState(false);
@@ -140,14 +145,16 @@ export function ProjectWorkspace({
         : null;
 
   const activeDocFocus =
-    searchMatchesProject &&
-    focusTarget?.kind === 'doc' &&
-    focusTarget.docPath
-      ? {
-          docPath: focusTarget.docPath,
-          key: `search:${focusTarget.token}`,
-        }
-      : null;
+    localDocFocus && localDocFocus.afterSearchToken === currentSearchToken
+      ? { docPath: localDocFocus.docPath, key: localDocFocus.key }
+      : searchMatchesProject &&
+          focusTarget?.kind === 'doc' &&
+          focusTarget.docPath
+        ? {
+            docPath: focusTarget.docPath,
+            key: `search:${focusTarget.token}`,
+          }
+        : null;
 
   const activeProgressFocus =
     searchMatchesProject &&
@@ -360,6 +367,83 @@ export function ProjectWorkspace({
     }
   };
 
+  const handleNavigateRelativeLink = (rawHref: string): boolean => {
+    if (!project) {
+      return false;
+    }
+    const clean = rawHref
+      .trim()
+      .split('#')[0]!
+      .split('?')[0]!
+      .replace(/^\.\//, '')
+      .replace(/^docs\//, '');
+
+    if (!clean) {
+      return false;
+    }
+
+    if (clean === 'project.md') {
+      onChangeTab('overview');
+      return true;
+    }
+    if (clean === 'progress.md') {
+      onChangeTab('progress');
+      return true;
+    }
+    if (clean === 'tasks' || clean === 'tasks/') {
+      onChangeTab('board');
+      return true;
+    }
+    if (clean === 'decisions' || clean === 'decisions/') {
+      const firstAdr = project.decisions[0];
+      if (firstAdr) {
+        localFocusSeqRef.current += 1;
+        setLocalDocFocus({
+          docPath: firstAdr.relativePath,
+          key: `local:${localFocusSeqRef.current}`,
+          afterSearchToken: currentSearchToken,
+        });
+      }
+      onChangeTab('docs');
+      return true;
+    }
+
+    const activeTaskMatch = project.tasks.find(
+      (t) => t.relativePath === clean || t.fileName === clean,
+    );
+    if (activeTaskMatch) {
+      setSelectedTaskId(activeTaskMatch.id);
+      return true;
+    }
+
+    const archivedTaskMatch = project.archivedTasks.find(
+      (t) => t.relativePath === clean || t.fileName === clean,
+    );
+    if (archivedTaskMatch) {
+      handleOpenTaskById(archivedTaskMatch.id);
+      return true;
+    }
+
+    const docMatch =
+      project.generalDocs.find((d) => d.relativePath === clean)?.relativePath ??
+      project.decisions.find(
+        (d) => d.relativePath === clean || d.relativePath === `decisions/${clean}`,
+      )?.relativePath;
+
+    if (docMatch) {
+      localFocusSeqRef.current += 1;
+      setLocalDocFocus({
+        docPath: docMatch,
+        key: `local:${localFocusSeqRef.current}`,
+        afterSearchToken: currentSearchToken,
+      });
+      onChangeTab('docs');
+      return true;
+    }
+
+    return false;
+  };
+
   const handleGitRefresh = async () => {
     setRefreshingGit(true);
     try {
@@ -416,10 +500,11 @@ export function ProjectWorkspace({
           <button
             type="button"
             onClick={onBackToFleet}
+            aria-label="Back to Fleet Dashboard"
             className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Fleet Dashboard
+            All Projects
           </button>
 
           <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
@@ -471,7 +556,7 @@ export function ProjectWorkspace({
       <div
         role="tablist"
         aria-label="Project workspace views"
-        className="mt-5 flex flex-wrap items-center gap-1 border-b border-[var(--border-subtle)]"
+        className="hangar-tabs-scroller mt-5"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -483,15 +568,22 @@ export function ProjectWorkspace({
               role="tab"
               aria-selected={active}
               onClick={() => onChangeTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
                 active
-                  ? 'border-[var(--accent)] text-[var(--accent)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'text-[var(--accent)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
               {tab.label}
-              {tab.id === 'docs' ? (
+              {tab.id === 'board' || tab.id === 'table' ? (
+                <span
+                  aria-hidden="true"
+                  className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] tabular-nums"
+                >
+                  {project.tasks.length}
+                </span>
+              ) : tab.id === 'docs' ? (
                 <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] tabular-nums">
                   {project.generalDocs.length + project.decisions.length}
                 </span>
@@ -594,6 +686,7 @@ export function ProjectWorkspace({
           <ProjectOverviewTab
             project={project}
             onReloadProject={onReloadProject}
+            onNavigateRelative={handleNavigateRelativeLink}
           />
         ) : activeTab === 'docs' ? (
           <DocsTab
@@ -604,6 +697,7 @@ export function ProjectWorkspace({
             focusedDocPath={activeDocFocus?.docPath}
             focusKey={activeDocFocus?.key}
             onDocSaved={onReloadProject}
+            onNavigateRelative={handleNavigateRelativeLink}
           />
         ) : activeTab === 'archive' ? (
           <ArchiveTab
@@ -612,6 +706,7 @@ export function ProjectWorkspace({
             focusedTaskId={activeArchiveFocus?.taskId}
             focusKey={activeArchiveFocus?.key}
             onRequestUnarchive={(task) => setUnarchiveTarget(task)}
+            onNavigateRelative={handleNavigateRelativeLink}
           />
         ) : (
           <ProgressTab
@@ -639,6 +734,13 @@ export function ProjectWorkspace({
         onRequestArchive={(task) => setArchiveTarget(task)}
         onRequestUnarchive={(task) => setUnarchiveTarget(task)}
         onReloadProject={onReloadProject}
+        onNavigateRelative={(href) => {
+          const handled = handleNavigateRelativeLink(href);
+          if (handled) {
+            setSelectedTaskId(null);
+          }
+          return handled;
+        }}
       />
 
       <NewTaskModal

@@ -493,7 +493,7 @@ describe('Hangar Web UI', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
 
     // Switch to Table view and filter by priority=high
-    fireEvent.click(await screen.findByRole('tab', { name: /^Table$/i }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^Table\b/i }));
     fireEvent.change(screen.getByLabelText('Filter by priority'), {
       target: { value: 'high' },
     });
@@ -508,7 +508,10 @@ describe('Hangar Web UI', () => {
     fireEvent.change(screen.getByLabelText('Inline task priority'), {
       target: { value: 'high' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /\+ New Task/i }));
+    const quickCreateForm = screen.getByRole('form', {
+      name: 'Quick create task',
+    });
+    fireEvent.click(within(quickCreateForm).getByRole('button', { name: /^New Task$/i }));
 
     expect(await screen.findByText('Inline Created Task')).toBeInTheDocument();
 
@@ -554,7 +557,7 @@ describe('Hangar Web UI', () => {
       removed: false,
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /^Board$/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Board\b/i }));
     expect(await screen.findByText('SSE Live Task')).toBeInTheDocument();
   });
 
@@ -1409,5 +1412,176 @@ describe('Hangar Web UI', () => {
     expect(await screen.findByLabelText('Edit ADR title')).toHaveValue(
       'Filesystem as Database',
     );
+  });
+
+  it('renders 404 fallback on unknown routes and returns to Fleet Dashboard', async () => {
+    window.history.replaceState(null, '', '/nonexistent-route-999');
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    expect(
+      await screen.findByRole('heading', { name: /Page not found/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Back to Fleet Dashboard/i }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: /Fleet Dashboard/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('routes relative Markdown links in Overview to Docs, defaults Archive selection to top sorted task, tracks aria-sort, configures Mermaid htmlLabels: false, and keeps Raw YAML clean', async () => {
+    const mermaidMod = (await import('mermaid')).default;
+    const projectRaw =
+      '---\nid: hangar\nname: Hangar\nstatus: active\npriority: high\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\n[System Architecture](architecture.md)\n';
+    const t001Raw =
+      '---\nid: T-001\ntitle: First Backlog Task\nstatus: not_started\npriority: high\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\n<!-- hidden comment -->\n\nBody text.\n';
+
+    const archivedT004 = {
+      id: 'T-004',
+      fileName: 'T-004-older.md',
+      relativePath: 'tasks/archive/T-004-older.md',
+      archived: true,
+      editState: 'archived_readonly' as const,
+      contentHash: 'hash-t004',
+      data: {
+        id: 'T-004',
+        title: 'Older Same Day Task',
+        status: 'done' as const,
+        priority: 'medium' as const,
+        created: '2026-12-08',
+        updated: '2026-12-08',
+        completed: '2026-12-08',
+      },
+      body: '\nOlder archive.\n',
+    };
+    const archivedT005 = {
+      id: 'T-005',
+      fileName: 'T-005-newer.md',
+      relativePath: 'tasks/archive/T-005-newer.md',
+      archived: true,
+      editState: 'archived_readonly' as const,
+      contentHash: 'hash-t005',
+      data: {
+        id: 'T-005',
+        title: 'Newer Top Task',
+        status: 'done' as const,
+        priority: 'high' as const,
+        created: '2026-12-08',
+        updated: '2026-12-08',
+        completed: '2026-12-08',
+      },
+      body: '\nTop archive.\n',
+    };
+
+    const projectState = makeSampleProjectIndex({
+      projectDoc: {
+        data: {
+          id: 'hangar',
+          name: 'Hangar',
+          status: 'active',
+          priority: 'high',
+          stack: ['typescript', 'react'],
+          created: '2026-12-08',
+          updated: '2026-12-08',
+        },
+        body: '\n[System Architecture](architecture.md)\n',
+        contentHash: 'proj-hash',
+      },
+      archivedTasks: [archivedT004, archivedT005],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url === '/api/projects/hangar/docs/project.md') {
+        return jsonResponse({
+          relativePath: 'project.md',
+          content: projectRaw,
+          contentHash: 'proj-hash',
+        });
+      }
+      if (url === '/api/projects/hangar/docs/tasks/T-001-first-task.md') {
+        return jsonResponse({
+          relativePath: 'tasks/T-001-first-task.md',
+          content: t001Raw,
+          contentHash: 'hash-t001',
+        });
+      }
+      if (url === '/api/projects/hangar/docs/architecture.md') {
+        return jsonResponse({
+          relativePath: 'architecture.md',
+          content: '# Architecture\n\n```mermaid\nflowchart LR\n  A --> B\n```\n',
+          contentHash: 'doc-arch',
+        });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+
+    // Table aria-sort attribute updates on click
+    fireEvent.click(await screen.findByRole('tab', { name: /^Table\b/i }));
+    const idHeader = screen.getByRole('columnheader', { name: /^ID$/i });
+    const statusHeader = screen.getByRole('columnheader', { name: /^Status$/i });
+    expect(idHeader).toHaveAttribute('aria-sort', 'ascending');
+    expect(statusHeader).not.toHaveAttribute('aria-sort');
+
+    fireEvent.click(within(idHeader).getByRole('button', { name: /^ID$/i }));
+    expect(idHeader).toHaveAttribute('aria-sort', 'descending');
+
+    // Overview relative Markdown link routes to Docs tab and Mermaid uses htmlLabels: false
+    fireEvent.click(screen.getByRole('tab', { name: /^Overview$/i }));
+    fireEvent.click(await screen.findByRole('link', { name: 'System Architecture' }));
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Docs/i })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    });
+    expect(await screen.findByTestId('mermaid-svg')).toBeInTheDocument();
+    expect(mermaidMod.initialize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        htmlLabels: false,
+        flowchart: expect.objectContaining({ htmlLabels: false }),
+      }),
+    );
+
+    // Archive defaults to top sorted task (T-005 over T-004)
+    fireEvent.click(screen.getByRole('tab', { name: /Archive/i }));
+    expect(
+      await screen.findByRole('heading', { name: 'Newer Top Task' }),
+    ).toBeInTheDocument();
+
+    // TaskDetailDrawer: Raw YAML from Preview opens editor without dirtying form
+    fireEvent.click(screen.getByRole('tab', { name: /^Board\b/i }));
+    fireEvent.click(await screen.findByText('First Backlog Task'));
+    await screen.findByLabelText('Markdown editor for T-001');
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Preview$/i }));
+    expect(
+      within(dialog).queryByText('hidden comment'),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Raw YAML/i }));
+    expect(
+      await within(dialog).findByLabelText('Markdown editor for T-001'),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText('Unsaved changes')).not.toBeInTheDocument();
   });
 });

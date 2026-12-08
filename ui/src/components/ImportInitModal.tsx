@@ -157,6 +157,7 @@ export function ImportInitModal({
             id="project-folder-path"
             type="text"
             autoFocus
+            data-autofocus=""
             required
             value={repoPath}
             onChange={(e) => setRepoPath(e.target.value)}

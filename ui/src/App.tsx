@@ -16,6 +16,7 @@ import { ProjectWorkspace } from './views/ProjectWorkspace';
 interface RouteState {
   projectId: string | null;
   tab: WorkspaceTab;
+  notFound: boolean;
 }
 
 const VALID_TABS = new Set<WorkspaceTab>([
@@ -29,16 +30,23 @@ const VALID_TABS = new Set<WorkspaceTab>([
 
 function parseLocation(): RouteState {
   if (typeof window === 'undefined') {
-    return { projectId: null, tab: 'board' };
+    return { projectId: null, tab: 'board', notFound: false };
   }
-  const match = /^\/projects\/([^/]+)\/?$/.exec(window.location.pathname);
-  const projectId = match?.[1] ? decodeURIComponent(match[1]) : null;
+  const pathname = window.location.pathname || '/';
+  if (pathname === '/' || pathname === '') {
+    return { projectId: null, tab: 'board', notFound: false };
+  }
+  const match = /^\/projects\/([^/]+)\/?$/.exec(pathname);
+  if (!match?.[1]) {
+    return { projectId: null, tab: 'board', notFound: true };
+  }
+  const projectId = decodeURIComponent(match[1]);
   const rawTab = new URLSearchParams(window.location.search).get('tab');
   const tab: WorkspaceTab =
     rawTab && VALID_TABS.has(rawTab as WorkspaceTab)
       ? (rawTab as WorkspaceTab)
       : 'board';
-  return { projectId, tab };
+  return { projectId, tab, notFound: false };
 }
 
 function buildUrl(projectId: string | null, tab: WorkspaceTab): string {
@@ -193,7 +201,7 @@ export function App() {
     ) {
       window.history.pushState(null, '', nextUrl);
     }
-    setRoute({ projectId, tab });
+    setRoute({ projectId, tab, notFound: false });
   };
 
   const handleSelectSearchHit = (hit: SearchHit) => {
@@ -275,7 +283,7 @@ export function App() {
     : undefined;
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AppHeader
         projectName={activeHeaderName}
         sseState={sseState}
@@ -283,7 +291,32 @@ export function App() {
         onOpenSearch={() => setSearchOpen(true)}
       />
 
-      {route.projectId === null ? (
+      {route.notFound ? (
+        <main className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6">
+          <div className="mx-auto max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center">
+            <p className="font-mono text-xs font-semibold text-[var(--text-muted)]">
+              404
+            </p>
+            <h1 className="mt-1 text-lg font-bold text-[var(--text-primary)]">
+              Page not found
+            </h1>
+            <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
+              No Hangar view exists at{' '}
+              <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono">
+                {typeof window !== 'undefined' ? window.location.pathname : ''}
+              </code>
+              .
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate(null)}
+              className="mt-4 inline-flex items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)]"
+            >
+              Back to Fleet Dashboard
+            </button>
+          </div>
+        </main>
+      ) : route.projectId === null ? (
         <FleetDashboard
           projects={projects}
           loading={fleetLoading}

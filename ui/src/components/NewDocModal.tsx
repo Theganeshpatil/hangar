@@ -168,6 +168,8 @@ export function NewDocModal({
               <input
                 id="new-doc-path"
                 type="text"
+                autoFocus
+                data-autofocus=""
                 value={docPathInput}
                 onChange={(e) => setDocPathInput(e.target.value)}
                 placeholder="e.g. guides/deployment.md"
@@ -204,6 +206,8 @@ export function NewDocModal({
               <input
                 id="new-adr-title"
                 type="text"
+                autoFocus
+                data-autofocus=""
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
                 placeholder="e.g. Use SSE for live hub updates"
@@ -229,7 +233,7 @@ export function NewDocModal({
               >
                 {ADR_STATUSES.map((s) => (
                   <option key={s} value={s}>
-                    {s}
+                    {s[0]!.toUpperCase() + s.slice(1)}
                   </option>
                 ))}
               </select>

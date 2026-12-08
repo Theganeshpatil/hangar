@@ -31,6 +31,17 @@ export function ModalDialog({
       if (!dialog.open) {
         dialog.showModal();
       }
+      queueMicrotask(() => {
+        if (!dialog.open) {
+          return;
+        }
+        const preferred = dialog.querySelector<HTMLElement>(
+          '[data-autofocus], [autofocus]',
+        );
+        if (preferred && typeof preferred.focus === 'function') {
+          preferred.focus();
+        }
+      });
     } else if (dialog.open) {
       dialog.close();
     }

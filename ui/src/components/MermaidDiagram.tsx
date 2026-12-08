@@ -72,10 +72,64 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       try {
         const mermaidMod = await import('mermaid');
         const mermaid = mermaidMod.default ?? mermaidMod;
+        const isDark = detectDarkTheme();
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'strict',
-          theme: detectDarkTheme() ? 'dark' : 'default',
+          htmlLabels: false,
+          flowchart: {
+            htmlLabels: false,
+            curve: 'basis',
+            padding: 14,
+          },
+          theme: 'base',
+          themeVariables: isDark
+            ? {
+                darkMode: true,
+                background: '#14161b',
+                primaryColor: '#1e223b',
+                primaryTextColor: '#f3f4f6',
+                primaryBorderColor: '#818cf8',
+                lineColor: '#8b94a8',
+                secondaryColor: '#1b1e25',
+                secondaryTextColor: '#f3f4f6',
+                secondaryBorderColor: '#343a4b',
+                tertiaryColor: '#111318',
+                tertiaryTextColor: '#a1a8b8',
+                tertiaryBorderColor: '#232733',
+                clusterBkg: '#111318',
+                clusterBorder: '#343a4b',
+                titleColor: '#f3f4f6',
+                edgeLabelBackground: '#14161b',
+                actorBkg: '#1e223b',
+                actorBorder: '#818cf8',
+                actorTextColor: '#f3f4f6',
+                signalColor: '#f3f4f6',
+                signalTextColor: '#f3f4f6',
+              }
+            : {
+                darkMode: false,
+                background: '#ffffff',
+                primaryColor: '#eef2ff',
+                primaryTextColor: '#111827',
+                primaryBorderColor: '#4f46e5',
+                lineColor: '#5f6877',
+                secondaryColor: '#f1f3f6',
+                secondaryTextColor: '#111827',
+                secondaryBorderColor: '#cfd5e0',
+                tertiaryColor: '#f8f9fb',
+                tertiaryTextColor: '#4b5563',
+                tertiaryBorderColor: '#e4e7ec',
+                clusterBkg: '#f8f9fb',
+                clusterBorder: '#cfd5e0',
+                titleColor: '#111827',
+                edgeLabelBackground: '#ffffff',
+                actorBkg: '#eef2ff',
+                actorBorder: '#4f46e5',
+                actorTextColor: '#111827',
+                signalColor: '#111827',
+                signalTextColor: '#111827',
+              },
         });
 
         const { svg } = await mermaid.render(renderId, code);

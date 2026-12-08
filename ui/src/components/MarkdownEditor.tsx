@@ -54,6 +54,7 @@ interface MarkdownEditorProps {
   placeholder?: string;
   ariaLabel?: string;
   minHeightClass?: string;
+  onNavigateRelative?: (href: string) => boolean;
 }
 
 const MIME_EXT_MAP: Record<string, string> = {
@@ -163,6 +164,7 @@ export function MarkdownEditor({
   placeholder = 'Write Markdown here… Paste or drag-and-drop images to attach.',
   ariaLabel = 'Markdown editor',
   minHeightClass = 'min-h-[340px]',
+  onNavigateRelative,
 }: MarkdownEditorProps) {
   const [viewMode, setViewMode] = useState<EditorViewMode>(defaultViewMode);
   const [uploading, setUploading] = useState(false);
@@ -182,6 +184,15 @@ export function MarkdownEditor({
   useEffect(() => {
     setViewMode(defaultViewMode);
   }, [defaultViewMode]);
+
+  const prevRawYamlModeRef = useRef(rawYamlMode);
+  useEffect(() => {
+    const wasRaw = prevRawYamlModeRef.current;
+    prevRawYamlModeRef.current = rawYamlMode;
+    if (!wasRaw && rawYamlMode && viewMode === 'preview') {
+      setViewMode('edit');
+    }
+  }, [rawYamlMode, viewMode]);
 
   // Roving tabindex fallback for toolbar when native focusgroup is unsupported
   useEffect(() => {
@@ -735,7 +746,11 @@ export function MarkdownEditor({
             className={`${minHeightClass} overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 sm:p-5`}
           >
             {previewContent.trim() ? (
-              <MarkdownView projectId={projectId} content={previewContent} />
+              <MarkdownView
+                projectId={projectId}
+                content={previewContent}
+                onNavigateRelative={onNavigateRelative}
+              />
             ) : (
               <p className="text-sm text-[var(--text-muted)]">
                 Nothing to preview yet.

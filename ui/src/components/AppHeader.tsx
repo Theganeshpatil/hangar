@@ -60,9 +60,10 @@ export function AppHeader({
             type="button"
             onClick={onOpenSearch}
             aria-label="Search across all projects"
-            className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            title="Global search (Cmd/Ctrl+K)"
+            className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
           >
-            <Search className="h-3.5 w-3.5 shrink-0" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
             <span className="hidden sm:inline">Search…</span>
             <kbd className="hangar-kbd">⌘K</kbd>
           </button>

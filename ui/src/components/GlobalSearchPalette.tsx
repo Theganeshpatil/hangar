@@ -333,7 +333,9 @@ export function GlobalSearchPalette({
         />
         <input
           ref={inputRef}
-          type="search"
+          type="text"
+          inputMode="search"
+          enterKeyHint="search"
           role="combobox"
           aria-label="Search across all projects"
           aria-expanded={hits.length > 0}

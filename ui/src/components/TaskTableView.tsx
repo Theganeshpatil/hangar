@@ -1,5 +1,14 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Archive, ArrowUpDown, Lock, Plus, Search, Unlock } from 'lucide-react';
+import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Lock,
+  Plus,
+  Search,
+  Unlock,
+} from 'lucide-react';
 import type {
   HandoffProjectContext,
   IndexedTask,
@@ -60,6 +69,7 @@ export function TaskTableView({
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [sortField, setSortField] = useState<SortField>('id');
   const [sortAsc, setSortAsc] = useState(true);
+  const [sortAnnouncement, setSortAnnouncement] = useState('');
 
   // Inline "+ New Task" form state
   const [inlineTitle, setInlineTitle] = useState('');
@@ -142,13 +152,29 @@ export function TaskTableView({
     sortAsc,
   ]);
 
-  const toggleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortAsc((prev) => !prev);
-    } else {
-      setSortField(field);
-      setSortAsc(field === 'id');
+  const toggleSort = (field: SortField, label: string) => {
+    const nextAsc = sortField === field ? !sortAsc : field === 'id';
+    setSortField(field);
+    setSortAsc(nextAsc);
+    setSortAnnouncement(
+      `Sorted by ${label}, ${nextAsc ? 'ascending' : 'descending'}`,
+    );
+  };
+
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) {
+      return (
+        <ArrowUpDown
+          aria-hidden="true"
+          className="h-3 w-3 text-[var(--text-muted)]"
+        />
+      );
     }
+    return sortAsc ? (
+      <ArrowUp aria-hidden="true" className="h-3 w-3 text-[var(--accent)]" />
+    ) : (
+      <ArrowDown aria-hidden="true" className="h-3 w-3 text-[var(--accent)]" />
+    );
   };
 
   const handleInlineCreate = async (e: FormEvent) => {
@@ -232,9 +258,9 @@ export function TaskTableView({
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
         >
           <option value="all">All priorities</option>
-          <option value="high">high</option>
-          <option value="medium">medium</option>
-          <option value="low">low</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
         </select>
 
         <select
@@ -302,9 +328,9 @@ export function TaskTableView({
           onChange={(e) => setInlinePriority(e.target.value as Priority)}
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
         >
-          <option value="high">high</option>
-          <option value="medium">medium</option>
-          <option value="low">low</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
         </select>
         <input
           type="text"
@@ -327,8 +353,8 @@ export function TaskTableView({
           disabled={creating}
           className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
         >
-          <Plus className="h-3.5 w-3.5" />
-          {creating ? 'Adding…' : '+ New Task'}
+          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          {creating ? 'Adding…' : 'New Task'}
         </button>
         {createError ? (
           <p className="w-full text-xs text-[var(--danger-fg)]" role="alert">
@@ -337,6 +363,10 @@ export function TaskTableView({
         ) : null}
       </form>
 
+      <p role="status" className="sr-only">
+        {sortAnnouncement}
+      </p>
+
       {/* Task Table */}
       <div
         tabIndex={0}
@@ -344,53 +374,93 @@ export function TaskTableView({
         aria-label="Project tasks table"
         className="table-wrapper"
       >
-        <table className="hangar-table responsive-stack">
+        <table className="hangar-table responsive-stack sm:min-w-[780px]">
           <thead>
             <tr>
-              <th>
+              <th
+                scope="col"
+                aria-sort={
+                  sortField === 'id'
+                    ? sortAsc
+                      ? 'ascending'
+                      : 'descending'
+                    : undefined
+                }
+              >
                 <button
                   type="button"
-                  onClick={() => toggleSort('id')}
+                  aria-description="Sortable"
+                  onClick={() => toggleSort('id', 'ID')}
                   className="inline-flex items-center gap-1 uppercase hover:text-[var(--text-primary)]"
                 >
                   ID
-                  <ArrowUpDown className="h-3 w-3" />
+                  {renderSortIcon('id')}
                 </button>
               </th>
-              <th>Title</th>
-              <th>
+              <th scope="col">Title</th>
+              <th
+                scope="col"
+                aria-sort={
+                  sortField === 'status'
+                    ? sortAsc
+                      ? 'ascending'
+                      : 'descending'
+                    : undefined
+                }
+              >
                 <button
                   type="button"
-                  onClick={() => toggleSort('status')}
+                  aria-description="Sortable"
+                  onClick={() => toggleSort('status', 'Status')}
                   className="inline-flex items-center gap-1 uppercase hover:text-[var(--text-primary)]"
                 >
                   Status
-                  <ArrowUpDown className="h-3 w-3" />
+                  {renderSortIcon('status')}
                 </button>
               </th>
-              <th>
+              <th
+                scope="col"
+                aria-sort={
+                  sortField === 'priority'
+                    ? sortAsc
+                      ? 'ascending'
+                      : 'descending'
+                    : undefined
+                }
+              >
                 <button
                   type="button"
-                  onClick={() => toggleSort('priority')}
+                  aria-description="Sortable"
+                  onClick={() => toggleSort('priority', 'Priority')}
                   className="inline-flex items-center gap-1 uppercase hover:text-[var(--text-primary)]"
                 >
                   Priority
-                  <ArrowUpDown className="h-3 w-3" />
+                  {renderSortIcon('priority')}
                 </button>
               </th>
-              <th>Milestone</th>
-              <th>Tags</th>
-              <th>
+              <th scope="col">Milestone</th>
+              <th scope="col">Tags</th>
+              <th
+                scope="col"
+                aria-sort={
+                  sortField === 'updated'
+                    ? sortAsc
+                      ? 'ascending'
+                      : 'descending'
+                    : undefined
+                }
+              >
                 <button
                   type="button"
-                  onClick={() => toggleSort('updated')}
+                  aria-description="Sortable"
+                  onClick={() => toggleSort('updated', 'Updated')}
                   className="inline-flex items-center gap-1 uppercase hover:text-[var(--text-primary)]"
                 >
                   Updated
-                  <ArrowUpDown className="h-3 w-3" />
+                  {renderSortIcon('updated')}
                 </button>
               </th>
-              <th>Actions</th>
+              <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -475,7 +545,7 @@ export function TaskTableView({
                       {task.data.updated}
                     </td>
                     <td data-label="Actions">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                         <select
                           aria-label={`Status for ${task.id}`}
                           disabled={isSoftLocked || isBusy}
@@ -486,7 +556,7 @@ export function TaskTableView({
                               void onMoveStatus(task, next);
                             }
                           }}
-                          className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--text-secondary)] disabled:opacity-60"
+                          className="whitespace-nowrap rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--text-secondary)] disabled:opacity-60"
                         >
                           {ALL_STATUSES.map((s) => (
                             <option key={s} value={s}>

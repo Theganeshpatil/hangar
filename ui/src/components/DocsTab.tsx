@@ -30,6 +30,7 @@ interface DocsTabProps {
   focusedDocPath?: string | null;
   focusKey?: string | null;
   onDocSaved: () => Promise<void>;
+  onNavigateRelative?: (href: string) => boolean;
 }
 
 interface TreeNode {
@@ -107,6 +108,10 @@ function buildDocsTree(docs: IndexedGeneralDoc[]): TreeNode[] {
   return sortNodes(root);
 }
 
+function toTitleCase(val: string): string {
+  return val ? val[0]!.toUpperCase() + val.slice(1) : val;
+}
+
 function synthesizeAdrRaw(adr: IndexedAdr): string {
   const fm = stringify(adr.data, {
     lineWidth: 0,
@@ -123,6 +128,7 @@ export function DocsTab({
   focusedDocPath,
   focusKey,
   onDocSaved,
+  onNavigateRelative,
 }: DocsTabProps) {
   const tree = useMemo(() => buildDocsTree(docs), [docs]);
   const [selectedPath, setSelectedPath] = useState<string | null>(() => {
@@ -366,6 +372,11 @@ export function DocsTab({
     }
     setSaveError(null);
     if (!rawYamlMode) {
+      if (!isDirty) {
+        setRawDraft(baselineRaw);
+        setRawYamlMode(true);
+        return;
+      }
       try {
         const nextRaw = patchContractDocument(baselineRaw, {
           patch: buildAdrPatch(),
@@ -518,7 +529,7 @@ export function DocsTab({
     <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)]">
       <aside
         aria-label="Project documentation files"
-        className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+        className="min-w-0 space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
       >
         {/* Architecture Decisions (ADRs) Section */}
         <div>
@@ -552,13 +563,13 @@ export function DocsTab({
                       setDefaultViewMode('preview');
                       setSelectedPath(adr.relativePath);
                     }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                    className={`flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
                       active
                         ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="min-w-0 truncate">
+                    <span className="min-w-0 flex-1 truncate">
                       <span className="font-mono text-[11px]">{adr.id}</span> ·{' '}
                       {adr.data.title}
                     </span>
@@ -599,7 +610,7 @@ export function DocsTab({
 
       <section
         aria-label="Document viewer and editor"
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
+        className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
       >
         {!selectedPath ? (
           <div className="py-12 text-center">
@@ -670,7 +681,7 @@ export function DocsTab({
                         >
                           {ADR_STATUSES.map((s) => (
                             <option key={s} value={s}>
-                              {s}
+                              {toTitleCase(s)}
                             </option>
                           ))}
                         </select>
@@ -713,6 +724,7 @@ export function DocsTab({
                     loadSelectedDoc(selectedPath, selectedAdr)
                   }
                   externalUpdateNotice={externalUpdateNotice}
+                  onNavigateRelative={onNavigateRelative}
                   ariaLabel={`Markdown editor for ${selectedPath}`}
                   minHeightClass="min-h-[420px]"
                 />

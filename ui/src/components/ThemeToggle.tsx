@@ -77,7 +77,7 @@ export function ThemeToggle() {
       onClick={handleToggle}
       aria-label="Toggle color scheme"
       title="Toggle light / dark theme"
-      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
     >
       <span className="theme-icon-sun" aria-hidden="true">
         <Sun className="h-4 w-4" />

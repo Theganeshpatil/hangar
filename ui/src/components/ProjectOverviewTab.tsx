@@ -21,6 +21,7 @@ import { MarkdownView } from './MarkdownView';
 interface ProjectOverviewTabProps {
   project: ProjectIndex;
   onReloadProject: () => Promise<void>;
+  onNavigateRelative?: (href: string) => boolean;
 }
 
 const PROJECT_STATUSES: ProjectStatus[] = [
@@ -32,6 +33,10 @@ const PROJECT_STATUSES: ProjectStatus[] = [
   'archived',
 ];
 const PRIORITY_OPTIONS: Priority[] = ['high', 'medium', 'low'];
+
+function toTitleCase(val: string): string {
+  return val ? val[0]!.toUpperCase() + val.slice(1) : val;
+}
 
 function synthesizeProjectRaw(project: ProjectIndex): string {
   const doc = project.projectDoc;
@@ -48,11 +53,13 @@ function synthesizeProjectRaw(project: ProjectIndex): string {
 export function ProjectOverviewTab({
   project,
   onReloadProject,
+  onNavigateRelative,
 }: ProjectOverviewTabProps) {
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [readmeLoading, setReadmeLoading] = useState(false);
   const [readmeData, setReadmeData] = useState<ReadmeResponse | null>(null);
   const [readmeError, setReadmeError] = useState<string | null>(null);
+  const readmeSectionRef = useRef<HTMLElement>(null);
 
   const [editing, setEditing] = useState(false);
   const [loadingDoc, setLoadingDoc] = useState(false);
@@ -176,6 +183,11 @@ export function ProjectOverviewTab({
   const handleToggleRawYaml = () => {
     setSaveError(null);
     if (!rawYamlMode) {
+      if (!isDirty) {
+        setRawDraft(baselineRaw);
+        setRawYamlMode(true);
+        return;
+      }
       try {
         const nextRaw = patchContractDocument(baselineRaw, {
           patch: buildStructuredPatch(),
@@ -284,6 +296,16 @@ export function ProjectOverviewTab({
       return;
     }
     setReadmeOpen(true);
+    requestAnimationFrame(() => {
+      const reduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      readmeSectionRef.current?.scrollIntoView?.({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
     if (readmeData && readmeData.contentHash === project.readme.contentHash) {
       return;
     }
@@ -306,7 +328,7 @@ export function ProjectOverviewTab({
   return (
     <div className="space-y-5">
       <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 lg:col-span-2">
+        <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 lg:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -385,7 +407,7 @@ export function ProjectOverviewTab({
                     >
                       {PROJECT_STATUSES.map((s) => (
                         <option key={s} value={s}>
-                          {s}
+                          {toTitleCase(s)}
                         </option>
                       ))}
                     </select>
@@ -402,7 +424,7 @@ export function ProjectOverviewTab({
                     >
                       {PRIORITY_OPTIONS.map((p) => (
                         <option key={p} value={p}>
-                          {p}
+                          {toTitleCase(p)}
                         </option>
                       ))}
                     </select>
@@ -454,6 +476,7 @@ export function ProjectOverviewTab({
                 conflictMessage={conflictMessage}
                 onReloadFromDisk={loadProjectDocFromDisk}
                 externalUpdateNotice={externalUpdateNotice}
+                onNavigateRelative={onNavigateRelative}
                 ariaLabel="Markdown editor for project.md"
               />
             </div>
@@ -461,11 +484,12 @@ export function ProjectOverviewTab({
             <MarkdownView
               projectId={project.entry.id}
               content={project.projectDoc.body}
+              onNavigateRelative={onNavigateRelative}
             />
           )}
         </div>
 
-        <aside className="space-y-4">
+        <aside className="min-w-0 space-y-4">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               Project Metadata
@@ -549,6 +573,7 @@ export function ProjectOverviewTab({
 
       {readmeOpen ? (
         <section
+          ref={readmeSectionRef}
           aria-label="Repository README (Read-Only)"
           className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5"
         >
@@ -576,6 +601,7 @@ export function ProjectOverviewTab({
             <MarkdownView
               projectId={project.entry.id}
               content={readmeData.content}
+              onNavigateRelative={onNavigateRelative}
             />
           ) : null}
         </section>

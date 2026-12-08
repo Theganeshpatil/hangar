@@ -178,6 +178,19 @@ export function FleetDashboard({
             <option value="shadow-symlink">shadow-symlink</option>
             <option value="shadow">shadow</option>
           </select>
+
+          {search.trim() !== '' || modeFilter !== 'all' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setModeFilter('all');
+              }}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              Clear
+            </button>
+          ) : null}
         </div>
 
         <div
@@ -256,19 +269,22 @@ export function FleetDashboard({
           {filtered.map((project) => (
             <article
               key={project.id}
-              className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors hover:border-[var(--border-strong)]"
+              className="flex min-w-0 flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors hover:border-[var(--border-strong)]"
             >
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => onOpenProject(project.id)}
-                      className="text-left text-base font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]"
+                      className="block max-w-full truncate text-left text-base font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]"
                     >
                       {project.name}
                     </button>
-                    <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">
+                    <p
+                      title={project.repoPath}
+                      className="truncate font-mono text-[11px] text-[var(--text-muted)]"
+                    >
                       {project.repoPath}
                     </p>
                   </div>
@@ -316,7 +332,7 @@ export function FleetDashboard({
                 </div>
 
                 {/* Git metadata */}
-                <div className="mt-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5">
+                <div className="mt-4 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <GitStatusBadges git={project.git} />
                     <button
@@ -324,7 +340,7 @@ export function FleetDashboard({
                       onClick={() => void handleGitRefresh(project.id)}
                       aria-label={`Refresh Git status for ${project.name}`}
                       title="Refresh Git status"
-                      className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${refreshingId === project.id ? 'animate-spin' : ''}`}
@@ -332,23 +348,26 @@ export function FleetDashboard({
                     </button>
                   </div>
                   {project.git?.isGitRepo && project.git.lastCommitSubject ? (
-                    <p className="mt-1.5 truncate text-xs text-[var(--text-secondary)]">
-                      <span className="font-medium text-[var(--text-primary)]">
+                    <div
+                      title={`${project.git.lastCommitSubject} · ${formatRelativeTimestamp(project.git.lastCommitTimestamp)}`}
+                      className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--text-secondary)]"
+                    >
+                      <span className="min-w-0 truncate font-medium text-[var(--text-primary)]">
                         {project.git.lastCommitSubject}
-                      </span>{' '}
-                      <span className="text-[var(--text-muted)]">
+                      </span>
+                      <span className="shrink-0 whitespace-nowrap text-[var(--text-muted)]">
                         ·{' '}
                         {formatRelativeTimestamp(
                           project.git.lastCommitTimestamp,
                         )}
                       </span>
-                    </p>
+                    </div>
                   ) : null}
                 </div>
               </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-                <div className="flex flex-wrap gap-1">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                <div className="flex min-w-0 flex-wrap gap-1">
                   {project.stack.slice(0, 3).map((tech) => (
                     <span
                       key={tech}
@@ -361,7 +380,7 @@ export function FleetDashboard({
                 <button
                   type="button"
                   onClick={() => onOpenProject(project.id)}
-                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                  className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
                 >
                   Open Board
                 </button>
@@ -445,11 +464,23 @@ export function FleetDashboard({
                   </td>
                   <td
                     data-label="Last Commit"
-                    className="max-w-[220px] truncate text-xs text-[var(--text-secondary)]"
+                    className="text-xs text-[var(--text-secondary)]"
                   >
-                    {project.git?.lastCommitSubject
-                      ? `${project.git.lastCommitSubject} (${formatRelativeTimestamp(project.git.lastCommitTimestamp)})`
-                      : '—'}
+                    {project.git?.lastCommitSubject ? (
+                      <div
+                        title={`${project.git.lastCommitSubject} (${formatRelativeTimestamp(project.git.lastCommitTimestamp)})`}
+                        className="flex min-w-0 max-w-[260px] items-center gap-1.5"
+                      >
+                        <span className="min-w-0 truncate">
+                          {project.git.lastCommitSubject}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap text-[var(--text-muted)]">
+                          ({formatRelativeTimestamp(project.git.lastCommitTimestamp)})
+                        </span>
+                      </div>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                   <td data-label="Actions">
                     <div className="flex items-center gap-1.5">
@@ -457,6 +488,7 @@ export function FleetDashboard({
                         type="button"
                         onClick={() => void handleGitRefresh(project.id)}
                         aria-label={`Refresh Git status for ${project.name}`}
+                        title="Refresh Git status"
                         className="rounded border border-[var(--border-subtle)] p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
                       >
                         <RefreshCw

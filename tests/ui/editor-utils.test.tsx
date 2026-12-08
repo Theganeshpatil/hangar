@@ -11,6 +11,7 @@ import {
   resolveTaskHandoffPath,
 } from '../../ui/src/utils/handoff';
 import { sanitizeMarkdownUrl } from '../../ui/src/utils/sanitize';
+import { stripMarkdownHtmlComments } from '../../ui/src/components/MarkdownView';
 
 describe('UI frontmatter utilities', () => {
   it('preserves YAML comments, unknown keys, and CRLF line endings when patching', () => {
@@ -181,5 +182,29 @@ describe('UI Markdown URL sanitizer', () => {
     expect(sanitizeMarkdownUrl('#acceptance-criteria')).toBe(
       '#acceptance-criteria',
     );
+  });
+});
+
+describe('UI Markdown HTML comment stripping', () => {
+  it('strips HTML comments outside fenced code blocks while preserving comments inside code fences', () => {
+    const md = [
+      '## Acceptance Criteria',
+      '',
+      '- [ ] Criterion 1',
+      '',
+      '<!-- Filled when task is completed -->',
+      '',
+      '<!-- multi-line',
+      'comment -->',
+      '',
+      '```html',
+      '<!-- keep me inside code fence -->',
+      '```',
+    ].join('\n');
+
+    const stripped = stripMarkdownHtmlComments(md);
+    expect(stripped).not.toContain('Filled when task is completed');
+    expect(stripped).not.toContain('multi-line');
+    expect(stripped).toContain('<!-- keep me inside code fence -->');
   });
 });

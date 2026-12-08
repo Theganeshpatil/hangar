@@ -269,7 +269,7 @@ export function ProgressTab({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {viewMode === 'timeline' ? (
-            <div className="relative">
+            <div className="relative w-full sm:w-52">
               <Search
                 className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
                 aria-hidden="true"
@@ -280,7 +280,7 @@ export function ProgressTab({
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
                 placeholder="Filter entries, T-NNN, SHA…"
-                className="w-52 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1 pr-2.5 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1 pr-2.5 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </div>
           ) : null}
@@ -331,7 +331,7 @@ export function ProgressTab({
                 type="text"
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
-                placeholder="Shipped feature, ran verification tests, or recorded milestone…"
+                placeholder="Logged milestone, shipped fix, or verified tests…"
                 className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </div>

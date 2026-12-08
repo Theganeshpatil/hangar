@@ -21,7 +21,7 @@ export function StorageModeBadge({ mode }: { mode: StorageMode }) {
 
   return (
     <span
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium ${styles[mode]}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium ${styles[mode]}`}
     >
       {mode}
     </span>
@@ -37,7 +37,7 @@ export function PriorityBadge({ priority }: { priority: Priority }) {
 
   return (
     <span
-      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${styles[priority]}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${styles[priority]}`}
     >
       {priority}
     </span>
@@ -51,7 +51,7 @@ export function ProjectStatusBadge({
 }) {
   if (!status) {
     return (
-      <span className="inline-flex items-center rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
         untracked
       </span>
     );
@@ -68,7 +68,7 @@ export function ProjectStatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${styles[status]}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${styles[status]}`}
     >
       {status}
     </span>
@@ -85,7 +85,7 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${styles[status]}`}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${styles[status]}`}
     >
       {status === 'in_progress' ? <Lock className="h-3 w-3" /> : null}
       {formatTaskStatusLabel(status)}
@@ -103,7 +103,7 @@ export function AdrStatusBadge({ status }: { status: AdrStatus }) {
 
   return (
     <span
-      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-medium capitalize ${styles[status]}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-medium capitalize ${styles[status]}`}
     >
       {status}
     </span>
@@ -130,13 +130,13 @@ export function GitStatusBadges({ git }: { git: GitStatus | null }) {
 
   return (
     <div className="inline-flex flex-wrap items-center gap-1.5">
-      <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
-        <GitBranch className="h-3 w-3 text-[var(--text-muted)]" />
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
+        <GitBranch className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
         {git.branch ?? 'HEAD'}
       </span>
       <span
         title={dirtyTitle}
-        className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
+        className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${
           git.dirty
             ? 'bg-[var(--warning-bg)] text-[var(--warning-fg)]'
             : 'bg-[var(--success-bg)] text-[var(--success-fg)]'

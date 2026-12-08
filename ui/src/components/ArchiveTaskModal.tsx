@@ -78,6 +78,7 @@ export function ArchiveTaskModal({
             id="archive-note"
             type="text"
             autoFocus
+            data-autofocus=""
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder={task?.data.title ?? 'Verified and archived'}

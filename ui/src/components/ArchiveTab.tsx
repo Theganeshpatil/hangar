@@ -19,11 +19,32 @@ interface ArchiveTabProps {
   focusedTaskId?: string | null;
   focusKey?: string | null;
   onRequestUnarchive: (task: IndexedTask) => void;
+  onNavigateRelative?: (href: string) => boolean;
 }
 
 function parseTaskNum(id: string): number {
   const m = /^T-(\d+)$/.exec(id);
   return m?.[1] ? Number.parseInt(m[1], 10) : 0;
+}
+
+function sortArchivedList(
+  tasks: IndexedTask[],
+  sortBy: ArchiveSortKey,
+): IndexedTask[] {
+  return [...tasks].sort((a, b) => {
+    if (sortBy === 'id_asc') {
+      return parseTaskNum(a.id) - parseTaskNum(b.id);
+    }
+    if (sortBy === 'id_desc') {
+      return parseTaskNum(b.id) - parseTaskNum(a.id);
+    }
+    const dateA = a.data.completed ?? a.data.updated;
+    const dateB = b.data.completed ?? b.data.updated;
+    if (dateB !== dateA) {
+      return dateB.localeCompare(dateA);
+    }
+    return parseTaskNum(b.id) - parseTaskNum(a.id);
+  });
 }
 
 export function ArchiveTab({
@@ -32,6 +53,7 @@ export function ArchiveTab({
   focusedTaskId,
   focusKey,
   onRequestUnarchive,
+  onNavigateRelative,
 }: ArchiveTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [milestoneFilter, setMilestoneFilter] = useState('all');
@@ -40,7 +62,7 @@ export function ArchiveTab({
     if (focusedTaskId && archivedTasks.some((t) => t.id === focusedTaskId)) {
       return focusedTaskId;
     }
-    return archivedTasks[0]?.id ?? null;
+    return sortArchivedList(archivedTasks, 'completed_desc')[0]?.id ?? null;
   });
   const lastHandledFocusKeyRef = useRef<string | null>(
     focusedTaskId && focusKey && archivedTasks.some((t) => t.id === focusedTaskId)
@@ -83,22 +105,7 @@ export function ArchiveTab({
       return haystack.includes(q);
     });
 
-    filtered.sort((a, b) => {
-      if (sortBy === 'id_asc') {
-        return parseTaskNum(a.id) - parseTaskNum(b.id);
-      }
-      if (sortBy === 'id_desc') {
-        return parseTaskNum(b.id) - parseTaskNum(a.id);
-      }
-      const dateA = a.data.completed ?? a.data.updated;
-      const dateB = b.data.completed ?? b.data.updated;
-      if (dateB !== dateA) {
-        return dateB.localeCompare(dateA);
-      }
-      return parseTaskNum(b.id) - parseTaskNum(a.id);
-    });
-
-    return filtered;
+    return sortArchivedList(filtered, sortBy);
   }, [archivedTasks, searchQuery, milestoneFilter, sortBy]);
 
   useEffect(() => {
@@ -155,7 +162,7 @@ export function ArchiveTab({
       {/* Left Pane: Filterable Archived Task List */}
       <aside
         aria-label="Archived tasks list"
-        className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+        className="min-w-0 space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
       >
         <div className="flex items-center justify-between px-1">
           <h2 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">
@@ -280,7 +287,7 @@ export function ArchiveTab({
       {/* Right Pane: Read-Only Archived Spec & Implementation Notes Viewer */}
       <section
         aria-label="Archived task specification"
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
+        className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
       >
         {!selectedTask ? (
           <div className="py-14 text-center text-xs text-[var(--text-muted)]">
@@ -353,6 +360,7 @@ export function ArchiveTab({
             <MarkdownView
               projectId={projectId}
               content={selectedTask.body}
+              onNavigateRelative={onNavigateRelative}
             />
           </div>
         )}

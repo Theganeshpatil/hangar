@@ -35,6 +35,7 @@ interface TaskDetailDrawerProps {
   onRequestArchive: (task: IndexedTask) => void;
   onRequestUnarchive?: (task: IndexedTask) => void;
   onReloadProject: () => Promise<void>;
+  onNavigateRelative?: (href: string) => boolean;
 }
 
 const STATUS_OPTIONS: TaskStatus[] = [
@@ -44,6 +45,10 @@ const STATUS_OPTIONS: TaskStatus[] = [
   'done',
 ];
 const PRIORITY_OPTIONS: Priority[] = ['high', 'medium', 'low'];
+
+function toTitleCase(val: string): string {
+  return val ? val[0]!.toUpperCase() + val.slice(1) : val;
+}
 
 function synthesizeTaskRaw(task: IndexedTask): string {
   const fm = stringify(task.data, {
@@ -65,6 +70,7 @@ export function TaskDetailDrawer({
   onRequestArchive,
   onRequestUnarchive,
   onReloadProject,
+  onNavigateRelative,
 }: TaskDetailDrawerProps) {
   const [baselineRaw, setBaselineRaw] = useState('');
   const [baselineHash, setBaselineHash] = useState('');
@@ -190,6 +196,11 @@ export function TaskDetailDrawer({
   const handleToggleRawYaml = () => {
     setSaveError(null);
     if (!rawYamlMode) {
+      if (!isDirty) {
+        setRawDraft(baselineRaw);
+        setRawYamlMode(true);
+        return;
+      }
       try {
         const nextRaw = patchContractDocument(baselineRaw, {
           patch: buildStructuredPatch(),
@@ -412,7 +423,7 @@ export function TaskDetailDrawer({
                 >
                   {PRIORITY_OPTIONS.map((p) => (
                     <option key={p} value={p}>
-                      {p}
+                      {toTitleCase(p)}
                     </option>
                   ))}
                 </select>
@@ -433,8 +444,8 @@ export function TaskDetailDrawer({
           </div>
 
           {!isReadOnly && !rawYamlMode ? (
-            <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:grid-cols-3">
-              <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2">
+              <label className="block text-[11px] font-medium text-[var(--text-secondary)] sm:col-span-2">
                 Title
                 <input
                   type="text"
@@ -503,6 +514,7 @@ export function TaskDetailDrawer({
             conflictMessage={conflictMessage}
             onReloadFromDisk={() => loadFromDisk(task)}
             externalUpdateNotice={externalUpdateNotice}
+            onNavigateRelative={onNavigateRelative}
             ariaLabel={`Markdown editor for ${task.id}`}
           />
         </div>
