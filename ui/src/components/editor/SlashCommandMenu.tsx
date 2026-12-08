@@ -1,6 +1,7 @@
 import {
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   forwardRef,
   type ReactNode,
@@ -21,6 +22,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import type { SlashCommandItem, SlashMenuState } from './slashCommandExtension';
+import { useFloatingOverlayPosition } from './overlayPosition';
 
 export interface SlashCommandMenuHandle {
   onKeyDown: (event: KeyboardEvent) => boolean;
@@ -51,6 +53,17 @@ export const SlashCommandMenu = forwardRef<
   SlashCommandMenuProps
 >(function SlashCommandMenu({ state }, ref) {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const isOpen = Boolean(state && state.open);
+  const { top, left, placement, hasPopoverSupport } = useFloatingOverlayPosition({
+    open: isOpen,
+    elementRef: menuRef,
+    getAnchorRect: () => state?.clientRect?.() ?? null,
+    defaultSize: { width: 256, height: 256 },
+    gap: 6,
+    deps: [state?.query, state?.items.length, state?.clientRect],
+  });
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -60,7 +73,15 @@ export const SlashCommandMenu = forwardRef<
     ref,
     () => ({
       onKeyDown: (event: KeyboardEvent) => {
-        if (!state || !state.open || state.items.length === 0) {
+        if (!state || !state.open) {
+          return false;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          return true;
+        }
+        if (state.items.length === 0) {
           return false;
         }
         if (event.key === 'ArrowDown') {
@@ -93,32 +114,25 @@ export const SlashCommandMenu = forwardRef<
     return null;
   }
 
-  const rect = state.clientRect?.();
-  const top = rect
-    ? Math.min(rect.bottom + 6, (typeof window !== 'undefined' ? window.innerHeight : 768) - 260)
-    : 120;
-  const left = rect
-    ? Math.max(
-        12,
-        Math.min(rect.left, (typeof window !== 'undefined' ? window.innerWidth : 1024) - 280),
-      )
-    : 48;
-
   const selectItem = (item: SlashCommandItem) => {
     state.command(item);
   };
 
   return (
     <div
+      ref={menuRef}
       role="listbox"
       aria-label="Insert block"
+      data-placement={placement}
+      {...(hasPopoverSupport
+        ? ({ popover: 'manual' } as Record<string, string>)
+        : {})}
       style={{
-        position: 'fixed',
-        top: `${Math.max(12, top)}px`,
+        top: `${top}px`,
         left: `${left}px`,
         zIndex: 70,
       }}
-      className="w-64 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-lg)]"
+      className="hangar-editor-popover w-64 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-lg)]"
     >
       <div className="px-2 py-1 text-[10px] font-semibold tracking-wide text-[var(--text-muted)] uppercase">
         Insert Block

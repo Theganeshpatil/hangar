@@ -16,6 +16,7 @@ import {
   extractChecklistLabels,
   toggleMarkdownCheckbox,
 } from '../../ui/src/utils/markdownChecklists';
+import { computeFloatingOverlayPosition } from '../../ui/src/components/editor/overlayPosition';
 
 describe('UI frontmatter utilities', () => {
   it('preserves YAML comments, unknown keys, and CRLF line endings when patching', () => {
@@ -239,13 +240,15 @@ describe('UI Markdown checklist toggling utility', () => {
       '  * [X] Nested checked item\r\n' +
       '1. [ ] Ordered item\r\n' +
       '> - [ ] Blockquote item\r\n' +
-      '- [ ] \r\n';
+      '- [ ] \r\n' +
+      '- [ ]\r\n';
 
     expect(extractChecklistLabels(raw)).toEqual([
       'First item with bold and link',
       'Nested checked item',
       'Ordered item',
       'Blockquote item',
+      '',
     ]);
 
     const first = toggleMarkdownCheckbox(raw, 0, true);
@@ -267,12 +270,91 @@ describe('UI Markdown checklist toggling utility', () => {
     expect(fourth.nextChecked).toBe(true);
     expect(fourth.content).toContain('> - [x] Blockquote item\r\n');
 
-    const outOfRange = toggleMarkdownCheckbox(fourth.content, 4);
-    expect(outOfRange.changed).toBe(false);
-    expect(outOfRange.content).toBe(fourth.content);
+    const emptyFifth = toggleMarkdownCheckbox(fourth.content, 4, true);
+    expect(emptyFifth.changed).toBe(true);
+    expect(emptyFifth.nextChecked).toBe(true);
+    expect(emptyFifth.content).toContain('- [x] \r\n');
+    expect(emptyFifth.content).toContain('- [ ]\r\n');
 
-    const negative = toggleMarkdownCheckbox(fourth.content, -1);
+    const outOfRange = toggleMarkdownCheckbox(emptyFifth.content, 5);
+    expect(outOfRange.changed).toBe(false);
+    expect(outOfRange.content).toBe(emptyFifth.content);
+
+    const negative = toggleMarkdownCheckbox(emptyFifth.content, -1);
     expect(negative.changed).toBe(false);
-    expect(negative.content).toBe(fourth.content);
+    expect(negative.content).toBe(emptyFifth.content);
+  });
+
+  it('aligns default task template empty checklist items (- [ ] ) with TipTap taskItem indexing', () => {
+    const templateBody = [
+      '## Acceptance Criteria',
+      '',
+      '- [ ] ',
+      '- [ ] Named criterion',
+      '',
+    ].join('\n');
+
+    expect(extractChecklistLabels(templateBody)).toEqual([
+      '',
+      'Named criterion',
+    ]);
+
+    const toggledEmpty = toggleMarkdownCheckbox(templateBody, 0, true);
+    expect(toggledEmpty.changed).toBe(true);
+    expect(toggledEmpty.content).toContain('- [x] \n- [ ] Named criterion');
+
+    const toggledNamed = toggleMarkdownCheckbox(toggledEmpty.content, 1, true);
+    expect(toggledNamed.changed).toBe(true);
+    expect(toggledNamed.content).toContain('- [x] \n- [x] Named criterion');
+  });
+});
+
+describe('Floating overlay position computation', () => {
+  it('clamps horizontally inside a 680px slide-over drawer and subtracts containing-block offset when fallback is active', () => {
+    const viewport = { width: 1440, height: 900 };
+    const drawerBounds = { top: 12, left: 772, right: 1428, bottom: 888 };
+
+    // Top-layer (:popover-open) -> containingBlockOffset = {0, 0}
+    const topLayer = computeFloatingOverlayPosition({
+      anchorRect: { top: 200, left: 1320, bottom: 220 },
+      overlaySize: { width: 256, height: 220 },
+      bounds: drawerBounds,
+      viewport,
+      containingBlockOffset: { x: 0, y: 0 },
+      gap: 6,
+    });
+    expect(topLayer.placement).toBe('bottom');
+    expect(topLayer.viewportLeft).toBe(1428 - 256);
+    expect(topLayer.left).toBe(1172);
+    expect(topLayer.top).toBe(226);
+
+    // Non-popover fallback inside transformed drawer (left = 760, top = 0)
+    const fallback = computeFloatingOverlayPosition({
+      anchorRect: { top: 200, left: 820, bottom: 220 },
+      overlaySize: { width: 256, height: 220 },
+      bounds: drawerBounds,
+      viewport,
+      containingBlockOffset: { x: 760, y: 0 },
+      gap: 6,
+    });
+    expect(fallback.viewportLeft).toBe(820);
+    expect(fallback.left).toBe(60);
+    expect(fallback.top).toBe(226);
+  });
+
+  it('flips upward when triggered near the bottom edge of the viewport or dialog', () => {
+    const pos = computeFloatingOverlayPosition({
+      anchorRect: { top: 820, left: 840, bottom: 840 },
+      overlaySize: { width: 256, height: 220 },
+      bounds: { top: 12, left: 772, right: 1428, bottom: 888 },
+      viewport: { width: 1440, height: 900 },
+      containingBlockOffset: { x: 0, y: 0 },
+      gap: 6,
+    });
+
+    expect(pos.placement).toBe('top');
+    expect(pos.viewportTop).toBe(820 - 6 - 220);
+    expect(pos.top).toBe(594);
+    expect(pos.left).toBe(840);
   });
 });

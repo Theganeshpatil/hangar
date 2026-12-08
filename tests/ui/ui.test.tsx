@@ -3455,4 +3455,124 @@ describe('Hangar Web UI', () => {
       await screen.findByRole('heading', { name: 'Archived Dependency Task' }),
     ).toBeInTheDocument();
   });
+
+  it('auto-saves clean checklist toggles when task starts with an empty (- [ ] ) placeholder item', async () => {
+    let t001Raw = [
+      '---',
+      'id: T-001',
+      'title: First Backlog Task',
+      'status: not_started',
+      'priority: high',
+      'milestone: "M1: Core"',
+      'tags: [core, cli]',
+      'created: 2026-12-08',
+      'updated: 2026-12-08',
+      '---',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] ',
+      '- [ ] Second criterion',
+      '',
+    ].join('\n');
+
+    let currentHash = 'hash-t001-v1';
+    const savedPuts: Array<{ content: string; expectedHash?: string }> = [];
+
+    const buildProject = () =>
+      makeSampleProjectIndex({
+        tasks: [
+          {
+            ...makeSampleProjectIndex().tasks[0]!,
+            contentHash: currentHash,
+            body: splitBody(t001Raw),
+          },
+          makeSampleProjectIndex().tasks[1]!,
+          makeSampleProjectIndex().tasks[2]!,
+        ],
+      });
+
+    function splitBody(raw: string): string {
+      return raw.split('---\n').slice(2).join('---\n');
+    }
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url === '/api/projects') {
+          return jsonResponse({ projects: [makeSampleSummary()] });
+        }
+        if (url === '/api/projects/hangar') {
+          return jsonResponse({ project: buildProject() });
+        }
+        if (url === '/api/projects/hangar/docs/tasks/T-001-first-task.md') {
+          if (method === 'GET') {
+            return jsonResponse({
+              relativePath: 'tasks/T-001-first-task.md',
+              content: t001Raw,
+              contentHash: currentHash,
+            });
+          }
+          if (method === 'PUT') {
+            const payload = JSON.parse(String(init?.body ?? '{}')) as {
+              content: string;
+              expectedHash?: string;
+            };
+            savedPuts.push({
+              content: payload.content,
+              expectedHash: payload.expectedHash,
+            });
+            t001Raw = payload.content;
+            currentHash = `hash-t001-v${savedPuts.length + 1}`;
+            return jsonResponse({
+              relativePath: 'tasks/T-001-first-task.md',
+              contentHash: currentHash,
+              created: false,
+            });
+          }
+        }
+        return jsonResponse({ error: 'Not found' }, 404);
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    window.history.replaceState(null, '', '/projects/hangar');
+    render(<App />);
+
+    fireEvent.click(await screen.findByText('First Backlog Task'));
+    const dialog = screen.getByRole('dialog');
+
+    const emptyBox = (await within(dialog).findByRole('checkbox', {
+      name: 'Checklist item',
+    })) as HTMLInputElement;
+    const namedBox = within(dialog).getByRole('checkbox', {
+      name: 'Second criterion',
+    }) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(emptyBox).toBeEnabled();
+      expect(namedBox).toBeEnabled();
+    });
+
+    fireEvent.click(emptyBox);
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(1);
+    });
+    expect(savedPuts[0]!.content).toContain('- [x] \n- [ ] Second criterion');
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole('checkbox', { name: 'Second criterion' }),
+      ).toBeEnabled();
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', { name: 'Second criterion' }),
+    );
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(2);
+    });
+    expect(savedPuts[1]!.content).toContain('- [x] \n- [x] Second criterion');
+  });
 });

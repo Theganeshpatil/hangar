@@ -18,11 +18,27 @@ export function CodeBlockNodeView({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (editingMermaid) {
-      queueMicrotask(() => {
-        textareaRef.current?.focus();
-      });
+    if (!editingMermaid) {
+      return;
     }
+    const textarea = textareaRef.current;
+    queueMicrotask(() => {
+      textarea?.focus();
+    });
+    if (!textarea) {
+      return;
+    }
+    const onNativeKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setEditingMermaid(false);
+      }
+    };
+    textarea.addEventListener('keydown', onNativeKeyDown);
+    return () => {
+      textarea.removeEventListener('keydown', onNativeKeyDown);
+    };
   }, [editingMermaid]);
 
   const updateCodeContent = (nextCode: string) => {
@@ -148,6 +164,7 @@ export function CodeBlockNodeView({
             )}
           </div>
         </div>
+        <NodeViewContent className="hidden" aria-hidden="true" />
       </NodeViewWrapper>
     );
   }

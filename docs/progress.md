@@ -1,5 +1,6 @@
 # Progress Log
 
+- **2026-12-08** — (`T-016`) Fix Notion block editor top-layer popovers, Escape isolation, Mermaid hidden content DOM, and empty checklist auto-save sync
 - **2026-12-08** — (`T-015`) Refactored MarkdownEditor into a lazy-loaded TipTap v3 Notion-style block editor across TaskDetailDrawer, DocsTab, and ProjectOverviewTab with GFM round-trip, slash menu, bubble toolbar, drag handle, inline Mermaid editing, relative assets, HTML comment preservation, and Raw Markdown/YAML toggles
 - **2026-12-08** — (`T-012`) Added editor-agnostic interactive preview checklists with clean auto-save, right-edge slide-over task inspector shell decoupled from MarkdownEditor, and clickable depends_on task pills with dirty guard.
 - **2026-12-08** — (`T-011`) Added shared Board/Table task filters, collapsible Milestone swimlanes with cross-lane drag-and-drop PATCH support, and safe localStorage persistence for Fleet layout, Board grouping, and MarkdownEditor view mode.

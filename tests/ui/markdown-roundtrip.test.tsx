@@ -13,9 +13,12 @@ import {
 } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useEffect, useRef, useState } from 'react';
 import { hubApi } from '../../ui/src/api/client';
 import { MarkdownEditor } from '../../ui/src/components/MarkdownEditor';
+import { ModalDialog } from '../../ui/src/components/ModalDialog';
 import { ToastProvider } from '../../ui/src/components/ToastStack';
+import * as markdownChecklists from '../../ui/src/utils/markdownChecklists';
 import {
   deleteTopLevelBlock,
   duplicateTopLevelBlock,
@@ -23,7 +26,12 @@ import {
   normalizeSerializedMarkdown,
   roundTripMarkdown,
 } from '../../ui/src/components/editor/markdownCodec';
-import { SlashCommandMenu } from '../../ui/src/components/editor/SlashCommandMenu';
+import { LinkPopover } from '../../ui/src/components/editor/LinkPopover';
+import { getFixedContainingBlockOffset } from '../../ui/src/components/editor/overlayPosition';
+import {
+  SlashCommandMenu,
+  type SlashCommandMenuHandle,
+} from '../../ui/src/components/editor/SlashCommandMenu';
 import {
   buildSlashCommands,
   filterSlashCommands,
@@ -166,7 +174,7 @@ describe('GFM Markdown round-trip codec', () => {
       'docs/project.md',
       'docs/architecture.md',
       'docs/decisions/ADR-001-filesystem-as-database.md',
-      'docs/tasks/T-015-refactor-markdown-editor-into-notion-style-block.md',
+      'docs/tasks/archive/T-015-refactor-markdown-editor-into-notion-style-block.md',
     ];
 
     for (const rel of repoFiles) {
@@ -284,6 +292,18 @@ describe('Notion-style Block MarkdownEditor interactions', () => {
     expect(
       screen.queryByLabelText('Mermaid diagram source'),
     ).not.toBeInTheDocument();
+
+    const mermaidBlock = document.querySelector('[data-block-type="mermaid"]');
+    expect(mermaidBlock).toBeTruthy();
+    const hiddenContentSlot = mermaidBlock?.querySelector('[data-node-view-content]');
+    expect(hiddenContentSlot).toBeTruthy();
+    expect(hiddenContentSlot).toHaveClass('hidden');
+    expect(hiddenContentSlot).toHaveAttribute('aria-hidden', 'true');
+    const reactContentDom = mermaidBlock?.querySelector(
+      '[data-node-view-content-react]',
+    );
+    expect(reactContentDom).toBeTruthy();
+    expect(hiddenContentSlot?.contains(reactContentDom!)).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Mermaid diagram' }));
     const sourceBox = await screen.findByLabelText('Mermaid diagram source');
@@ -454,5 +474,290 @@ describe('Notion-style Block MarkdownEditor interactions', () => {
     rerender(<SlashCommandMenu state={null} />);
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     editor.destroy();
+  });
+
+  it('isolates Escape key in SlashCommandMenu and LinkPopover inside a dirty ModalDialog without opening discard guard', async () => {
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    };
+
+    function TestHarness() {
+      const [slashOpen, setSlashOpen] = useState(true);
+      const [linkOpen, setLinkOpen] = useState(true);
+      const slashRef = useRef<SlashCommandMenuHandle>(null);
+      const proxyRef = useRef<HTMLDivElement>(null);
+
+      useEffect(() => {
+        const el = proxyRef.current;
+        if (!el) {
+          return;
+        }
+        const onNativeKeyDown = (e: KeyboardEvent) => {
+          if (slashRef.current?.onKeyDown(e)) {
+            setSlashOpen(false);
+          }
+        };
+        el.addEventListener('keydown', onNativeKeyDown);
+        return () => {
+          el.removeEventListener('keydown', onNativeKeyDown);
+        };
+      }, []);
+
+      return (
+        <ModalDialog
+          open
+          onClose={vi.fn()}
+          title="Dirty Drawer"
+          variant="drawer"
+          hasUnsavedChanges
+        >
+          <div ref={proxyRef} tabIndex={0} data-testid="editor-proxy" />
+          <SlashCommandMenu
+            ref={slashRef}
+            state={
+              slashOpen
+                ? {
+                    open: true,
+                    query: 'nomatch',
+                    items: [],
+                    clientRect: () => new DOMRect(820, 200, 20, 20),
+                    command: vi.fn(),
+                  }
+                : null
+            }
+          />
+          <LinkPopover
+            linkState={
+              linkOpen
+                ? {
+                    href: '../architecture.md',
+                    pos: 4,
+                    rect: { top: 240, left: 820, bottom: 260 },
+                  }
+                : null
+            }
+            onApply={vi.fn()}
+            onUnlink={vi.fn()}
+            onOpen={vi.fn()}
+            onClose={() => setLinkOpen(false)}
+          />
+        </ModalDialog>
+      );
+    }
+
+    render(<TestHarness />);
+
+    const discardGuard = document.querySelector('[data-confirm-discard]');
+    expect(discardGuard).toHaveAttribute('data-confirm-discard', 'closed');
+
+    // LinkPopover is open -> Escape closes LinkPopover only
+    expect(screen.getByRole('dialog', { name: 'Edit link' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Edit link' }),
+      ).not.toBeInTheDocument();
+    });
+    expect(discardGuard).toHaveAttribute('data-confirm-discard', 'closed');
+
+    // SlashCommandMenu (even with 0 matching items) -> Escape closes menu only
+    const listbox = screen.getByRole('listbox', { name: 'Insert block' });
+    expect(listbox).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId('editor-proxy'), { key: 'Escape' });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('listbox', { name: 'Insert block' }),
+      ).not.toBeInTheDocument();
+    });
+    expect(discardGuard).toHaveAttribute('data-confirm-discard', 'closed');
+  });
+
+  it('positions SlashCommandMenu and LinkPopover via popover="manual", falls back when transformed, and flips upward near bottom', () => {
+    const prevInnerWidth = window.innerWidth;
+    const prevInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+
+    const prevShow = HTMLElement.prototype.showPopover;
+    const prevHide = HTMLElement.prototype.hidePopover;
+    const showMock = vi.fn();
+    const hideMock = vi.fn();
+    HTMLElement.prototype.showPopover = showMock;
+    HTMLElement.prototype.hidePopover = hideMock;
+
+    try {
+      const items = buildSlashCommands().slice(0, 2);
+      const { unmount } = render(
+        <>
+          <SlashCommandMenu
+            state={{
+              open: true,
+              query: '',
+              items,
+              clientRect: () => new DOMRect(840, 720, 20, 20),
+              command: vi.fn(),
+            }}
+          />
+          <LinkPopover
+            linkState={{
+              href: 'https://example.com',
+              pos: 1,
+              rect: { top: 820, left: 840, bottom: 840 },
+            }}
+            onApply={vi.fn()}
+            onUnlink={vi.fn()}
+            onOpen={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </>,
+      );
+
+      const listbox = document.querySelector(
+        '[role="listbox"][aria-label="Insert block"]',
+      ) as HTMLElement;
+      const linkDialog = document.querySelector(
+        '[role="dialog"][aria-label="Edit link"]',
+      ) as HTMLElement;
+      expect(listbox).toBeInTheDocument();
+      expect(linkDialog).toBeInTheDocument();
+      expect(listbox).toHaveAttribute('popover', 'manual');
+      expect(linkDialog).toHaveAttribute('popover', 'manual');
+      expect(showMock).toHaveBeenCalledTimes(2);
+      expect(listbox).toHaveAttribute('data-placement', 'top');
+      expect(linkDialog).toHaveAttribute('data-placement', 'top');
+      unmount();
+    } finally {
+      HTMLElement.prototype.showPopover = prevShow;
+      HTMLElement.prototype.hidePopover = prevHide;
+    }
+
+    // Without native Popover API, fallback converts fixed coordinates relative to transformed drawer
+    const originalShow = HTMLElement.prototype.showPopover;
+    // @ts-expect-error testing unsupported popover path
+    delete HTMLElement.prototype.showPopover;
+
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('open', '');
+    dialog.setAttribute('data-variant', 'drawer');
+    dialog.style.transform = 'translateX(0px)';
+    dialog.getBoundingClientRect = () => new DOMRect(760, 0, 680, 900);
+    document.body.appendChild(dialog);
+
+    try {
+      const { unmount } = render(
+        <SlashCommandMenu
+          state={{
+            open: true,
+            query: '',
+            items: buildSlashCommands().slice(0, 2),
+            clientRect: () => new DOMRect(840, 180, 20, 20),
+            command: vi.fn(),
+          }}
+        />,
+        { container: dialog },
+      );
+
+      const listbox = within(dialog).getByRole('listbox', {
+        name: 'Insert block',
+      });
+      expect(listbox).not.toHaveAttribute('popover');
+      expect(getFixedContainingBlockOffset(listbox)).toEqual({ x: 760, y: 0 });
+      expect(listbox.style.left).toBe('80px');
+      unmount();
+    } finally {
+      dialog.remove();
+      HTMLElement.prototype.showPopover = originalShow;
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: prevInnerWidth,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        writable: true,
+        value: prevInnerHeight,
+      });
+    }
+  });
+
+  it('intercepts clean checklist toggles for empty (- [ ] ) items and falls back to dirty ProseMirror update when unchanged', async () => {
+    const onToggleCheckbox = vi.fn();
+    const onChange = vi.fn();
+    const initial = '\n## Acceptance Criteria\n\n- [ ] \n- [ ] Named criterion\n';
+
+    render(
+      <ToastProvider>
+        <MarkdownEditor
+          projectId="hangar"
+          docPath="tasks/T-016.md"
+          value={initial}
+          onChange={onChange}
+          onToggleCheckbox={onToggleCheckbox}
+          isDirty={false}
+          ariaLabel="Checklist sync editor"
+        />
+      </ToastProvider>,
+    );
+
+    const emptyBox = (await screen.findByRole('checkbox', {
+      name: 'Checklist item',
+    })) as HTMLInputElement;
+    const namedBox = screen.getByRole('checkbox', {
+      name: 'Named criterion',
+    }) as HTMLInputElement;
+
+    // Clean toggle on empty item intercepts cleanly without dirtying editor
+    fireEvent.click(emptyBox);
+    expect(onToggleCheckbox).toHaveBeenCalledWith(0, true);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Clean toggle on second item intercepts cleanly with aligned index 1
+    fireEvent.click(namedBox);
+    expect(onToggleCheckbox).toHaveBeenCalledWith(1, true);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // When toggleMarkdownCheckbox reports changed=false, handleCleanCheckboxToggle returns false
+    // and falls back to ProseMirror attribute update + dirty state so DOM and doc stay in sync.
+    vi.spyOn(markdownChecklists, 'toggleMarkdownCheckbox').mockReturnValueOnce({
+      content: initial,
+      changed: false,
+      nextChecked: true,
+    });
+    const fallbackEditor = render(
+      <ToastProvider>
+        <MarkdownEditor
+          projectId="hangar"
+          docPath="tasks/T-016-fallback.md"
+          value={initial}
+          onChange={onChange}
+          onToggleCheckbox={onToggleCheckbox}
+          isDirty={false}
+          ariaLabel="Fallback sync editor"
+        />
+      </ToastProvider>,
+    );
+    const fallbackBox = (await within(fallbackEditor.container).findByRole(
+      'checkbox',
+      { name: 'Named criterion' },
+    )) as HTMLInputElement;
+    fireEvent.click(fallbackBox);
+    expect(onToggleCheckbox).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(
+        expect.stringContaining('- [x] Named criterion'),
+      );
+    });
   });
 });

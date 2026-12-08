@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, ExternalLink, Unlink, X } from 'lucide-react';
 import { sanitizeMarkdownUrl } from '../../utils/sanitize';
+import { useFloatingOverlayPosition } from './overlayPosition';
 
 export interface ActiveLinkState {
   href: string;
   pos: number | null;
+  anchorEl?: HTMLElement | null;
   rect: { top: number; left: number; bottom: number };
 }
 
@@ -27,6 +29,32 @@ export function LinkPopover({
   const [error, setError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const { top, left, placement, hasPopoverSupport } = useFloatingOverlayPosition({
+    open: Boolean(linkState),
+    elementRef: containerRef,
+    getAnchorRect: () => {
+      if (!linkState) {
+        return null;
+      }
+      if (linkState.anchorEl?.isConnected) {
+        const liveRect = linkState.anchorEl.getBoundingClientRect();
+        if (liveRect.width > 0 || liveRect.height > 0) {
+          return liveRect;
+        }
+      }
+      return linkState.rect;
+    },
+    defaultSize: { width: 320, height: 96 },
+    gap: 8,
+    deps: [
+      linkState?.href,
+      linkState?.pos,
+      linkState?.rect.top,
+      linkState?.rect.left,
+      linkState?.rect.bottom,
+    ],
+  });
+
   useEffect(() => {
     if (linkState) {
       setDraft(linkState.href);
@@ -48,32 +76,22 @@ export function LinkPopover({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [linkState, onClose]);
 
   if (!linkState) {
     return null;
   }
-
-  const top = Math.min(
-    linkState.rect.bottom + 8,
-    (typeof window !== 'undefined' ? window.innerHeight : 768) - 96,
-  );
-  const left = Math.max(
-    12,
-    Math.min(
-      linkState.rect.left,
-      (typeof window !== 'undefined' ? window.innerWidth : 1024) - 340,
-    ),
-  );
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -97,13 +115,16 @@ export function LinkPopover({
       ref={containerRef}
       role="dialog"
       aria-label="Edit link"
+      data-placement={placement}
+      {...(hasPopoverSupport
+        ? ({ popover: 'manual' } as Record<string, string>)
+        : {})}
       style={{
-        position: 'fixed',
-        top: `${Math.max(12, top)}px`,
+        top: `${top}px`,
         left: `${left}px`,
         zIndex: 70,
       }}
-      className="w-80 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]"
+      className="hangar-editor-popover w-80 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]"
     >
       <form onSubmit={handleSubmit} className="space-y-2">
         <div className="flex items-center gap-1.5">

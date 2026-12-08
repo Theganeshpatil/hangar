@@ -2,7 +2,7 @@ import { splitFrontmatter } from './frontmatter';
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const TASK_LIST_LINE_RE =
-  /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[)([ xX])(\][ \t]+\S.*)$/;
+  /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[)([ xX])(\][ \t]+.*)$/;
 
 interface ParsedLine {
   text: string;

@@ -276,6 +276,7 @@ export const BlockEditorCanvas = forwardRef<
             setLinkPopover({
               href,
               pos,
+              anchorEl: anchor,
               rect: {
                 top: rect.top,
                 left: rect.left,

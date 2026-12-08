@@ -669,6 +669,24 @@ dialog.hangar-dialog::backdrop {
   z-index: 30;
 }
 
+.hangar-editor-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-inline-size: calc(100vw - 24px);
+  color: var(--text-primary);
+}
+
+.hangar-editor-popover[popover]:not(:popover-open) {
+  display: none;
+}
+
+.hangar-block-prose [data-block-type="mermaid"] [data-node-view-content],
+.hangar-block-prose [data-block-type="mermaid"] [data-node-view-content-react],
+.node-codeBlock:has(> [data-block-type="mermaid"]) > [data-node-view-content-react] {
+  display: none !important;
+}
+
 .ProseMirror-dropcursor {
   border-top: 2px solid var(--accent);
   pointer-events: none;

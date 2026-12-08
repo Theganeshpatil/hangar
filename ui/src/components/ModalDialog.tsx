@@ -135,6 +135,9 @@ export function ModalDialog({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) {
+        return;
+      }
       if (e.key === 'Escape' && hasUnsavedRef.current) {
         e.preventDefault();
         requestDismiss();
@@ -156,6 +159,13 @@ export function ModalDialog({
     let removePointer: (() => void) | undefined;
     if (needsPointerListener) {
       const outside = (e: PointerEvent) => {
+        if (
+          e.target instanceof Element &&
+          e.target.closest('[popover]') !== null &&
+          dialog.contains(e.target)
+        ) {
+          return false;
+        }
         const rect = dialog.getBoundingClientRect();
         return (
           e.clientX < rect.left ||

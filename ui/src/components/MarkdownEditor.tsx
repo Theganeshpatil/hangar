@@ -25,6 +25,7 @@ import { ApiError, hubApi } from '../api/client';
 import type { EditorViewMode } from '../types/hub';
 import { splitFrontmatter } from '../utils/frontmatter';
 import { copyTextToClipboard } from '../utils/handoff';
+import { toggleMarkdownCheckbox } from '../utils/markdownChecklists';
 import {
   buildAssetMarkdownSnippet,
   collectClipboardAssetFiles,
@@ -384,6 +385,14 @@ export function MarkdownEditor({
   const handleCleanCheckboxToggle = useCallback(
     (checkboxIndex: number, nextChecked: boolean): boolean => {
       if (isDirty || checkboxesDisabled || !onToggleCheckbox) {
+        return false;
+      }
+      const preview = toggleMarkdownCheckbox(
+        valueRef.current,
+        checkboxIndex,
+        nextChecked,
+      );
+      if (!preview.changed) {
         return false;
       }
       onToggleCheckbox(checkboxIndex, nextChecked);
