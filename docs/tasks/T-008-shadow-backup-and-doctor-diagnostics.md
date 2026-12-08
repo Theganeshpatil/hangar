@@ -4,13 +4,16 @@ title: Health diagnostics (hangar doctor) and shadow backup (hangar sync)
 status: not_started
 priority: low
 milestone: "M3: Search & Polish"
-tags: [cli, diagnostics, backup]
+tags:
+  - cli
+  - diagnostics
+  - backup
 depends_on: [T-002]
 created: 2026-12-08
 updated: 2026-12-08
 ---
 
-## Goal & Context
+## Goal &amp; Context
 
 Keep multi-project configurations resilient over time by detecting broken symlinks, missing exclusions, or malformed frontmatter, and providing a one-command backup flow for private shadow workspaces.
 
