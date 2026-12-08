@@ -25,6 +25,8 @@ import type {
   IndexedTask,
   ProjectIndex,
 } from '../types/hub';
+import { DocumentViewerSkeleton, LoadingAnnouncer } from './Skeletons';
+import { useToast } from './ToastStack';
 
 interface ProgressTabProps {
   projectId: string;
@@ -72,6 +74,7 @@ export function ProgressTab({
   onProgressAdded,
   onOpenTaskById,
 }: ProgressTabProps) {
+  const toast = useToast();
   const [viewMode, setViewMode] = useState<'timeline' | 'raw'>('timeline');
   const [filterQuery, setFilterQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(() =>
@@ -219,9 +222,10 @@ export function ProgressTab({
     setSubmitting(true);
     setSubmitError(null);
     try {
+      const cleanTaskId = taskId.trim();
       await hubApi.addProgressEntry(projectId, {
         summary: cleanSummary,
-        taskId: taskId.trim() || undefined,
+        taskId: cleanTaskId || undefined,
         commit: commit.trim() || undefined,
       });
       setSummary('');
@@ -229,6 +233,7 @@ export function ProgressTab({
       setCommit('');
       setHighlightedIndex(0);
       await onProgressAdded();
+      toast.success('Logged progress entry', cleanTaskId || undefined);
     } catch (err) {
       setSubmitError(
         err instanceof ApiError || err instanceof Error
@@ -247,9 +252,10 @@ export function ProgressTab({
     try {
       await navigator.clipboard?.writeText(rawContent);
       setCopiedRaw(true);
+      toast.info('Copied raw progress.md');
       window.setTimeout(() => setCopiedRaw(false), 1600);
     } catch {
-      // Clipboard may be unavailable in headless contexts
+      toast.error('Failed to copy progress.md');
     }
   };
 
@@ -434,10 +440,12 @@ export function ProgressTab({
             ) : null}
           </div>
 
+          <LoadingAnnouncer
+            loading={rawLoading}
+            message="Loading progress.md…"
+          />
           {rawLoading ? (
-            <p className="text-xs text-[var(--text-muted)]">
-              Loading progress.md…
-            </p>
+            <DocumentViewerSkeleton compact />
           ) : rawMissing ? (
             <p className="text-xs text-[var(--text-muted)]">
               No <code>progress.md</code> file exists yet. Log your first entry

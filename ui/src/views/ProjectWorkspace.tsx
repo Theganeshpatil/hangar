@@ -35,8 +35,13 @@ import { KanbanBoard } from '../components/KanbanBoard';
 import { NewTaskModal } from '../components/NewTaskModal';
 import { ProgressTab } from '../components/ProgressTab';
 import { ProjectOverviewTab } from '../components/ProjectOverviewTab';
+import {
+  LoadingAnnouncer,
+  ProjectWorkspaceSkeleton,
+} from '../components/Skeletons';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import { TaskTableView } from '../components/TaskTableView';
+import { useToast } from '../components/ToastStack';
 import {
   UnarchiveTaskModal,
   type UnarchiveTargetStatus,
@@ -79,6 +84,7 @@ export function ProjectWorkspace({
   onRefreshGit,
   onUpdateProjectLocal,
 }: ProjectWorkspaceProps) {
+  const toast = useToast();
   const [unlockedTaskIds, setUnlockedTaskIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -251,18 +257,26 @@ export function ProjectWorkspace({
             : t,
         ),
       }));
+      if (patch.status) {
+        toast.success(
+          `Moved ${task.id} to ${formatTaskStatusLabel(patch.status)}`,
+        );
+      } else if (patch.priority) {
+        toast.success(`Updated ${task.id} priority to ${patch.priority}`);
+      }
       void onReloadProject();
     } catch (err) {
       onUpdateProjectLocal(() => previousSnapshot);
       if (err instanceof ApiError && err.status === 409) {
-        setBannerError(
-          `Conflict updating ${task.id}: the file changed on disk. Reloaded latest state.`,
-        );
+        const message = `Conflict updating ${task.id}: the file changed on disk. Reloaded latest state.`;
+        setBannerError(message);
+        toast.error(`Conflict updating ${task.id}`, 'Reloaded latest state.');
         void onReloadProject();
       } else {
-        setBannerError(
-          err instanceof Error ? err.message : `Failed to update ${task.id}.`,
-        );
+        const message =
+          err instanceof Error ? err.message : `Failed to update ${task.id}.`;
+        setBannerError(message);
+        toast.error(`Failed to update ${task.id}`, message);
       }
     } finally {
       setTaskBusy(task.id, false);
@@ -279,7 +293,9 @@ export function ProjectWorkspace({
       return;
     }
     setBannerError(null);
-    await hubApi.createTask(project.entry.id, input);
+    const created = await hubApi.createTask(project.entry.id, input);
+    const createdId = created?.task?.id;
+    toast.success(createdId ? `Created ${createdId}` : 'Created task');
     await onReloadProject();
   };
 
@@ -302,6 +318,7 @@ export function ProjectWorkspace({
       if (selectedTaskId === task.id) {
         setSelectedTaskId(null);
       }
+      toast.success(`Archived ${task.id}`);
       await onReloadProject();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -334,6 +351,10 @@ export function ProjectWorkspace({
         setSelectedTaskId(null);
       }
       setUnarchiveNotice({ taskId: task.id, status });
+      toast.success(
+        `Restored ${task.id}`,
+        `Moved to ${formatTaskStatusLabel(status)}`,
+      );
       await onReloadProject();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -455,11 +476,10 @@ export function ProjectWorkspace({
 
   if (loading && !project) {
     return (
-      <main className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
-        <p className="text-sm text-[var(--text-muted)]">
-          Loading project workspace…
-        </p>
-      </main>
+      <>
+        <LoadingAnnouncer loading message="Loading project workspace…" />
+        <ProjectWorkspaceSkeleton activeTab={activeTab} />
+      </>
     );
   }
 

@@ -19,6 +19,7 @@ import { PriorityBadge, TaskStatusBadge } from './Badges';
 import { CopyHandoffButton } from './CopyHandoffButton';
 import { MarkdownEditor } from './MarkdownEditor';
 import { ModalDialog } from './ModalDialog';
+import { useToast } from './ToastStack';
 
 interface TaskDetailDrawerProps {
   projectId: string;
@@ -72,6 +73,7 @@ export function TaskDetailDrawer({
   onReloadProject,
   onNavigateRelative,
 }: TaskDetailDrawerProps) {
+  const toast = useToast();
   const [baselineRaw, setBaselineRaw] = useState('');
   const [baselineHash, setBaselineHash] = useState('');
   const [baselineBody, setBaselineBody] = useState('');
@@ -291,6 +293,7 @@ export function TaskDetailDrawer({
       setRawDraft(nextContent);
       setExternalUpdateNotice(false);
       await onReloadProject();
+      toast.success(`Saved ${task.id}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setConflictMessage(

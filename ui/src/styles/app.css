@@ -5,6 +5,7 @@
 
   --bg-canvas: light-dark(#f8f9fb, #0c0d10);
   --bg-surface: light-dark(#ffffff, #14161b);
+  --bg-elevated: light-dark(#ffffff, #1a1d24);
   --bg-subtle: light-dark(#f1f3f6, #1b1e25);
   --bg-hover: light-dark(#e9ecf2, #232731);
   --bg-column: light-dark(#f3f4f7, #111318);
@@ -20,15 +21,64 @@
   --accent-hover: light-dark(#4338ca, #6366f1);
   --accent-soft: light-dark(#eef2ff, #1e223b);
   --accent-text: light-dark(#ffffff, #0b0d14);
+  --accent-border: color-mix(in oklab, var(--accent) 35%, transparent);
 
   --success-fg: light-dark(#15803d, #4ade80);
   --success-bg: light-dark(#dcfce7, #112a1c);
+  --success-border: color-mix(in oklab, var(--success-fg) 32%, transparent);
   --warning-fg: light-dark(#b45309, #fbbf24);
   --warning-bg: light-dark(#fef3c7, #2b2110);
+  --warning-border: color-mix(in oklab, var(--warning-fg) 35%, transparent);
   --danger-fg: light-dark(#b91c1c, #f87171);
   --danger-bg: light-dark(#fee2e2, #2c1317);
+  --danger-border: color-mix(in oklab, var(--danger-fg) 32%, transparent);
   --info-fg: light-dark(#1d4ed8, #60a5fa);
   --info-bg: light-dark(#dbeafe, #13213a);
+  --info-border: color-mix(in oklab, var(--info-fg) 32%, transparent);
+
+  /* Surface elevation & shadows */
+  --shadow-color-sm: light-dark(rgb(15 23 42 / 0.06), rgb(0 0 0 / 0.32));
+  --shadow-color-md: light-dark(rgb(15 23 42 / 0.12), rgb(0 0 0 / 0.45));
+  --shadow-color-lg: light-dark(rgb(15 23 42 / 0.22), rgb(0 0 0 / 0.6));
+  --shadow-sm: 0 1px 2px var(--shadow-color-sm);
+  --shadow-md: 0 10px 26px -6px var(--shadow-color-md);
+  --shadow-lg: 0 24px 48px -12px var(--shadow-color-lg);
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  /* Focus ring */
+  --focus-ring-color: var(--accent);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* Semantic badge tokens */
+  --badge-radius: var(--radius-sm);
+  --badge-px: 0.5rem;
+  --badge-py: 0.125rem;
+  --badge-font-size: 0.6875rem;
+
+  /* Compact spacing & typography ramp */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+
+  /* Skeleton tones */
+  --skeleton-tone: color-mix(in oklab, var(--bg-surface) 84%, var(--text-primary));
+  --skeleton-highlight: color-mix(in oklab, var(--bg-surface) 94%, var(--text-primary));
 
   --scrollbar-track: light-dark(#f1f3f6, #14161b);
   --scrollbar-thumb: light-dark(#c5cbd6, #353b4a);
@@ -62,10 +112,10 @@ dialog.hangar-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background-color: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.35);
+  box-shadow: var(--shadow-lg);
   max-inline-size: min(92vw, 680px);
   max-block-size: min(90vh, 840px);
   width: 100%;
@@ -100,12 +150,12 @@ dialog.hangar-dialog[data-size="palette"] {
 .hangar-kbd {
   display: inline-flex;
   align-items: center;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   padding: 0.0625rem 0.35rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   line-height: 1.25;
   color: var(--text-muted);
 }
@@ -161,8 +211,8 @@ dialog.hangar-dialog::backdrop {
   input:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
   }
 }
 
@@ -206,7 +256,7 @@ dialog.hangar-dialog::backdrop {
   max-inline-size: 100%;
   container-type: inline-size;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background-color: var(--bg-surface);
 }
 
@@ -271,7 +321,7 @@ dialog.hangar-dialog::backdrop {
   .hangar-table.responsive-stack tbody tr {
     margin: 0.75rem;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     padding: 0.5rem 0.75rem;
     background-color: var(--bg-surface);
   }
@@ -380,14 +430,14 @@ dialog.hangar-dialog::backdrop {
   font-size: 0.85em;
   background-color: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   padding: 0.1rem 0.35rem;
 }
 
 .hangar-prose pre {
   margin: 0.85rem 0;
   padding: 0.85rem 1rem;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-subtle);
   overflow-x: auto;
@@ -436,7 +486,7 @@ dialog.hangar-dialog::backdrop {
 
 .hangar-prose img {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   margin: 0.75rem 0;
 }
@@ -450,8 +500,8 @@ dialog.hangar-dialog::backdrop {
 
 .hangar-toolbar button:focus-visible,
 .hangar-copy-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 /* Copy handoff button + status live region */
@@ -469,14 +519,14 @@ dialog.hangar-dialog::backdrop {
   z-index: 20;
   pointer-events: none;
   white-space: nowrap;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
+  background-color: var(--bg-elevated);
   color: var(--success-fg);
   padding: 0.125rem 0.45rem;
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   font-weight: 600;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.16);
+  box-shadow: var(--shadow-sm);
   opacity: 0;
   transition: opacity 0.15s ease;
 }
@@ -498,4 +548,185 @@ dialog.hangar-dialog::backdrop {
 .hangar-mermaid svg {
   max-width: 100%;
   height: auto;
+}
+
+/* Standardized semantic badges */
+.hangar-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+  border-radius: var(--badge-radius);
+  border: 1px solid transparent;
+  padding: var(--badge-py) var(--badge-px);
+  font-size: var(--badge-font-size);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.hangar-badge[data-tone="neutral"] {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.hangar-badge[data-tone="muted"] {
+  background-color: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.hangar-badge[data-tone="accent"] {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.hangar-badge[data-tone="success"] {
+  background-color: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-fg);
+}
+
+.hangar-badge[data-tone="warning"] {
+  background-color: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-fg);
+}
+
+.hangar-badge[data-tone="danger"] {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-fg);
+}
+
+.hangar-badge[data-tone="info"] {
+  background-color: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-fg);
+}
+
+/* Structural skeleton loaders */
+.hangar-skeleton {
+  background-color: var(--skeleton-tone);
+  border-radius: var(--radius-sm);
+}
+
+@keyframes hangar-skeleton-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hangar-skeleton {
+    background-image: linear-gradient(
+      110deg,
+      transparent 20%,
+      var(--skeleton-highlight) 45%,
+      transparent 70%
+    );
+    background-size: 220% 100%;
+    animation: hangar-skeleton-shimmer 1.6s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hangar-skeleton {
+    animation: none;
+    background-image: none;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-skeleton] {
+    --skeleton-tone: GrayText;
+    --skeleton-highlight: GrayText;
+  }
+
+  .hangar-skeleton {
+    forced-color-adjust: none;
+  }
+}
+
+/* Action toast notification stack */
+.hangar-toast-stack {
+  position: fixed;
+  inset-block-start: auto;
+  inset-inline-start: auto;
+  inset-block-end: max(var(--space-4), env(safe-area-inset-bottom));
+  inset-inline-end: max(var(--space-4), env(safe-area-inset-right));
+  z-index: 60;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  width: min(24rem, calc(100vw - 2 * var(--space-4)));
+  max-inline-size: calc(100vw - 2 * var(--space-4));
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.hangar-toast-stack[popover]:not(:popover-open) {
+  display: none;
+}
+
+.hangar-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  padding: var(--space-3) var(--space-3);
+  box-shadow: var(--shadow-md);
+}
+
+.hangar-toast[data-tone="success"] {
+  border-color: var(--success-border);
+}
+
+.hangar-toast[data-tone="info"] {
+  border-color: var(--info-border);
+}
+
+.hangar-toast[data-tone="warning"] {
+  border-color: var(--warning-border);
+}
+
+.hangar-toast[data-tone="error"] {
+  border-color: var(--danger-border);
+}
+
+@keyframes hangar-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hangar-toast {
+    animation: hangar-toast-in 160ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hangar-toast {
+    animation: none;
+    transition: none;
+  }
 }

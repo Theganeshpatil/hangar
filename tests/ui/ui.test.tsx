@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +13,10 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../ui/src/App';
+import {
+  ToastProvider,
+  useToast,
+} from '../../ui/src/components/ToastStack';
 import type { ProjectIndex, ProjectSummary } from '../../ui/src/types/hub';
 
 vi.mock('mermaid', () => ({
@@ -1583,5 +1590,436 @@ describe('Hangar Web UI', () => {
       await within(dialog).findByLabelText('Markdown editor for T-001'),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText('Unsaved changes')).not.toBeInTheDocument();
+  });
+
+  it('renders structural skeleton loaders during pending Fleet, Workspace, and Docs fetches', async () => {
+    let resolveFleet!: (value: Response) => void;
+    let resolveProject!: (value: Response) => void;
+    let resolveDoc!: (value: Response) => void;
+
+    const projectState = makeSampleProjectIndex();
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return new Promise<Response>((res) => {
+          resolveFleet = res;
+        });
+      }
+      if (url === '/api/projects/hangar') {
+        return new Promise<Response>((res) => {
+          resolveProject = res;
+        });
+      }
+      if (url === '/api/projects/hangar/docs/architecture.md') {
+        return new Promise<Response>((res) => {
+          resolveDoc = res;
+        });
+      }
+      return Promise.resolve(jsonResponse({ error: 'Not found' }, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(<App />);
+
+    // Fleet Dashboard shows KPI & Card skeletons (and Table skeleton on toggle), never plain loading text
+    expect(
+      container.querySelector('[data-skeleton="fleet-kpi"]'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-skeleton="fleet-cards"]'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Loading registered projects…', {
+        selector: ':not(.sr-only)',
+      }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(
+      container.querySelector('[data-skeleton="fleet-table"]'),
+    ).toBeInTheDocument();
+
+    resolveFleet(jsonResponse({ projects: [makeSampleSummary()] }));
+    expect(await screen.findByText('Hangar')).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-skeleton="fleet-kpi"]'),
+    ).not.toBeInTheDocument();
+    expect(
+      container.querySelector('[data-skeleton="fleet-table"]'),
+    ).not.toBeInTheDocument();
+
+    // Open project triggers ProjectWorkspaceSkeleton with 4 Kanban column skeletons
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-skeleton="workspace"]'),
+      ).toBeInTheDocument();
+    });
+    expect(
+      container.querySelectorAll('[data-skeleton="kanban-column"]'),
+    ).toHaveLength(4);
+
+    resolveProject(jsonResponse({ project: projectState }));
+    expect(await screen.findByText('First Backlog Task')).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-skeleton="workspace"]'),
+    ).not.toBeInTheDocument();
+
+    // Switching to Docs triggers DocumentViewerSkeleton while doc fetch is pending
+    fireEvent.click(screen.getByRole('tab', { name: /Docs/i }));
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-skeleton="doc-viewer"]'),
+      ).toBeInTheDocument();
+    });
+
+    resolveDoc(
+      jsonResponse({
+        relativePath: 'architecture.md',
+        content: '# Architecture\n\nSkeleton cleared.',
+        contentHash: 'doc-arch',
+      }),
+    );
+    expect(await screen.findByText('Skeleton cleared.')).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-skeleton="doc-viewer"]'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('emits dismissible action toasts on Git refresh, task create/move/archive, doc save, and handoff copy', async () => {
+    let projectState = makeSampleProjectIndex();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url === '/api/projects/hangar/git/refresh' && init?.method === 'POST') {
+        return jsonResponse({
+          projectId: 'hangar',
+          git: {
+            isGitRepo: true,
+            branch: 'main',
+            dirty: false,
+            changedCount: 0,
+            stagedCount: 0,
+            unstagedCount: 0,
+            untrackedCount: 0,
+            lastCommitTimestamp: Math.floor(Date.now() / 1000) - 30,
+            lastCommitSubject: 'feat: polish ui',
+            updatedAt: '2026-12-08T05:00:00Z',
+          },
+        });
+      }
+      if (url === '/api/projects/hangar/tasks' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          title: string;
+          priority: 'high' | 'medium' | 'low';
+        };
+        const created = {
+          id: 'T-004',
+          fileName: 'T-004-toast-task.md',
+          relativePath: 'tasks/T-004-toast-task.md',
+          archived: false,
+          editState: 'editable' as const,
+          contentHash: 'hash-t004',
+          data: {
+            id: 'T-004',
+            title: body.title,
+            status: 'not_started' as const,
+            priority: body.priority,
+            created: '2026-12-08',
+            updated: '2026-12-08',
+          },
+          body: '',
+        };
+        projectState = {
+          ...projectState,
+          tasks: [...projectState.tasks, created],
+        };
+        return jsonResponse({ task: created }, 201);
+      }
+      if (url === '/api/projects/hangar/tasks/T-001' && init?.method === 'PATCH') {
+        projectState = {
+          ...projectState,
+          tasks: projectState.tasks.map((t) =>
+            t.id === 'T-001'
+              ? {
+                  ...t,
+                  contentHash: 'hash-t001-v2',
+                  data: { ...t.data, status: 'done' },
+                }
+              : t,
+          ),
+        };
+        return jsonResponse({
+          task: projectState.tasks.find((t) => t.id === 'T-001'),
+        });
+      }
+      if (
+        url === '/api/projects/hangar/tasks/T-003/archive' &&
+        init?.method === 'POST'
+      ) {
+        projectState = {
+          ...projectState,
+          tasks: projectState.tasks.filter((t) => t.id !== 'T-003'),
+        };
+        return jsonResponse({
+          taskId: 'T-003',
+          archived: true,
+          relativePath: 'tasks/archive/T-003-completed-task.md',
+          progressLine: '- **2026-12-08** — (T-003) Ready To Archive',
+        });
+      }
+      if (url === '/api/projects/hangar/docs/architecture.md') {
+        if (init?.method === 'PUT') {
+          return jsonResponse({
+            relativePath: 'architecture.md',
+            contentHash: 'doc-arch-v2',
+          });
+        }
+        return jsonResponse({
+          relativePath: 'architecture.md',
+          content: '# Architecture\n\nOriginal doc.',
+          contentHash: 'doc-arch',
+        });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<App />);
+    const notifications = screen.getByRole('region', {
+      name: 'Notifications',
+    });
+
+    // 1. Git refresh on Fleet Dashboard
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Refresh Git status for Hangar',
+      }),
+    );
+    expect(
+      await within(notifications).findByText('Refreshed Git for Hangar'),
+    ).toBeInTheDocument();
+    expect(
+      within(notifications).getByText('main · clean'),
+    ).toBeInTheDocument();
+
+    // Dismiss manually
+    fireEvent.click(
+      within(notifications).getByRole('button', {
+        name: 'Dismiss notification',
+      }),
+    );
+    expect(
+      within(notifications).queryByText('Refreshed Git for Hangar'),
+    ).not.toBeInTheDocument();
+
+    // 2. Open Board -> create task, move status, copy handoff, archive task
+    fireEvent.click(screen.getByRole('button', { name: 'Open Board' }));
+    await screen.findByText('First Backlog Task');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Task' }));
+    fireEvent.change(screen.getByLabelText(/Title \*/i), {
+      target: { value: 'Verify toast stack' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Create Task$/i }));
+    expect(
+      await within(notifications).findByText('Created T-004'),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Change status for T-001'), {
+      target: { value: 'done' },
+    });
+    expect(
+      await within(notifications).findByText('Moved T-001 to Done'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Copy agent handoff prompt for T-001',
+      }),
+    );
+    expect(
+      await within(notifications).findByText('Copied handoff for T-001'),
+    ).toBeInTheDocument();
+
+    const t003Card = screen.getByText('Ready To Archive').closest('article')!;
+    fireEvent.click(within(t003Card).getByRole('button', { name: /^Archive$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive Task$/i }));
+    expect(
+      await within(notifications).findByText('Archived T-003'),
+    ).toBeInTheDocument();
+
+    // 3. Docs tab -> edit and save document
+    fireEvent.click(screen.getByRole('tab', { name: /Docs/i }));
+    await screen.findByText('Original doc.');
+    fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+    fireEvent.change(
+      screen.getByLabelText('Markdown editor for architecture.md'),
+      { target: { value: '# Architecture\n\nUpdated via toast test.' } },
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    expect(
+      await within(notifications).findByText('Saved architecture.md'),
+    ).toBeInTheDocument();
+  });
+
+  it('auto-dismisses success toasts, pauses on hover/focus, keeps errors persistent, and caps stack at 4', () => {
+    vi.useFakeTimers();
+    try {
+      function TriggerButtons() {
+        const toast = useToast();
+        return (
+          <div>
+            <button
+              type="button"
+              onClick={() => toast.success('Success Toast')}
+            >
+              Trigger Success
+            </button>
+            <button type="button" onClick={() => toast.error('Error Toast')}>
+              Trigger Error
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                for (let i = 1; i <= 5; i += 1) {
+                  toast.info(`Info ${i}`);
+                }
+              }}
+            >
+              Trigger Burst
+            </button>
+          </div>
+        );
+      }
+
+      render(
+        <ToastProvider>
+          <TriggerButtons />
+        </ToastProvider>,
+      );
+
+      const notifications = screen.getByRole('region', {
+        name: 'Notifications',
+      });
+
+      // Success toast auto-dismisses after 4000ms
+      fireEvent.click(screen.getByRole('button', { name: 'Trigger Success' }));
+      expect(
+        within(notifications).getByText('Success Toast'),
+      ).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(3999);
+      });
+      expect(
+        within(notifications).getByText('Success Toast'),
+      ).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(2);
+      });
+      expect(
+        within(notifications).queryByText('Success Toast'),
+      ).not.toBeInTheDocument();
+
+      // Hover pauses countdown and mouseLeave resumes remaining time
+      fireEvent.click(screen.getByRole('button', { name: 'Trigger Success' }));
+      const hoveredToast = within(notifications)
+        .getByText('Success Toast')
+        .closest('[data-toast-id]')!;
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      fireEvent.mouseEnter(hoveredToast);
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(
+        within(notifications).getByText('Success Toast'),
+      ).toBeInTheDocument();
+      fireEvent.mouseLeave(hoveredToast);
+      act(() => {
+        vi.advanceTimersByTime(1999);
+      });
+      expect(
+        within(notifications).getByText('Success Toast'),
+      ).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(2);
+      });
+      expect(
+        within(notifications).queryByText('Success Toast'),
+      ).not.toBeInTheDocument();
+
+      // Focus pauses countdown and blur resumes
+      fireEvent.click(screen.getByRole('button', { name: 'Trigger Success' }));
+      const dismissBtn = within(notifications).getByRole('button', {
+        name: 'Dismiss notification',
+      });
+      fireEvent.focus(dismissBtn);
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(
+        within(notifications).getByText('Success Toast'),
+      ).toBeInTheDocument();
+      fireEvent.blur(dismissBtn);
+      act(() => {
+        vi.advanceTimersByTime(4001);
+      });
+      expect(
+        within(notifications).queryByText('Success Toast'),
+      ).not.toBeInTheDocument();
+
+      // Error toast stays persistent past 10s
+      fireEvent.click(screen.getByRole('button', { name: 'Trigger Error' }));
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(
+        within(notifications).getByText('Error Toast'),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        within(notifications).getByRole('button', {
+          name: 'Dismiss notification',
+        }),
+      );
+      expect(
+        within(notifications).queryByText('Error Toast'),
+      ).not.toBeInTheDocument();
+
+      // Burst of 5 caps visible stack at 4 (oldest evicted)
+      fireEvent.click(screen.getByRole('button', { name: 'Trigger Burst' }));
+      expect(within(notifications).queryByText('Info 1')).not.toBeInTheDocument();
+      expect(within(notifications).getByText('Info 2')).toBeInTheDocument();
+      expect(within(notifications).getByText('Info 5')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defines standardized design tokens, reduced-motion safeguards, and safe-area toast spacing in app.css', () => {
+    const css = readFileSync(
+      resolve(process.cwd(), 'ui/src/styles/app.css'),
+      'utf8',
+    );
+    expect(css).toContain('--radius-sm:');
+    expect(css).toContain('--radius-md:');
+    expect(css).toContain('--radius-lg:');
+    expect(css).toContain('--shadow-md:');
+    expect(css).toContain('--focus-ring-color:');
+    expect(css).toContain('--skeleton-tone:');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(css).toContain('safe-area-inset-bottom');
   });
 });

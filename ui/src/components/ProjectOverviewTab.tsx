@@ -17,6 +17,8 @@ import {
 import { PriorityBadge, ProjectStatusBadge, StorageModeBadge } from './Badges';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MarkdownView } from './MarkdownView';
+import { DocumentViewerSkeleton, LoadingAnnouncer } from './Skeletons';
+import { useToast } from './ToastStack';
 
 interface ProjectOverviewTabProps {
   project: ProjectIndex;
@@ -55,6 +57,7 @@ export function ProjectOverviewTab({
   onReloadProject,
   onNavigateRelative,
 }: ProjectOverviewTabProps) {
+  const toast = useToast();
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [readmeLoading, setReadmeLoading] = useState(false);
   const [readmeData, setReadmeData] = useState<ReadmeResponse | null>(null);
@@ -275,6 +278,7 @@ export function ProjectOverviewTab({
       setRawDraft(nextContent);
       setExternalUpdateNotice(false);
       await onReloadProject();
+      toast.success('Saved project.md');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setConflictMessage(
@@ -589,10 +593,12 @@ export function ProjectOverviewTab({
             </div>
           </div>
 
+          <LoadingAnnouncer
+            loading={readmeLoading}
+            message="Loading README.md…"
+          />
           {readmeLoading ? (
-            <p className="text-xs text-[var(--text-muted)]">
-              Loading README.md…
-            </p>
+            <DocumentViewerSkeleton compact />
           ) : readmeError ? (
             <p className="text-xs text-[var(--danger-fg)]" role="alert">
               {readmeError}

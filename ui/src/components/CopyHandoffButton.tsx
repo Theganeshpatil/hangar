@@ -5,6 +5,7 @@ import {
   buildAgentHandoffPrompt,
   copyTextToClipboard,
 } from '../utils/handoff';
+import { useToast } from './ToastStack';
 
 interface CopyHandoffButtonProps {
   project: HandoffProjectContext;
@@ -21,6 +22,7 @@ export function CopyHandoffButton({
   variant = 'compact',
   className = '',
 }: CopyHandoffButtonProps) {
+  const toast = useToast();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>(
     'idle',
   );
@@ -46,6 +48,11 @@ export function CopyHandoffButton({
 
     const ok = await copyTextToClipboard(promptText);
     setCopyState(ok ? 'copied' : 'failed');
+    if (ok) {
+      toast.info(`Copied handoff for ${task.id}`);
+    } else {
+      toast.error(`Failed to copy handoff for ${task.id}`);
+    }
 
     let message = ok ? 'Copied' : 'Copy failed';
     if (message === lastAnnouncedCopyStatus) {

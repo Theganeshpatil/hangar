@@ -17,6 +17,12 @@ import {
   StorageModeBadge,
 } from '../components/Badges';
 import { ImportInitModal } from '../components/ImportInitModal';
+import {
+  FleetCardsSkeleton,
+  FleetKpiSkeleton,
+  FleetTableSkeleton,
+  LoadingAnnouncer,
+} from '../components/Skeletons';
 
 interface FleetDashboardProps {
   projects: ProjectSummary[];
@@ -112,43 +118,51 @@ export function FleetDashboard({
       </div>
 
       {/* Fleet KPI Summary */}
-      <section
-        aria-label="Fleet summary"
-        className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4"
-      >
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
-            Registered Projects
-          </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text-primary)]">
-            {fleetStats.projectCount}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
-            Active Tasks
-          </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text-primary)]">
-            {fleetStats.activeTasks}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
-            In Progress
-          </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--info-fg)]">
-            {fleetStats.inProgress}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
-            Fleet Completion
-          </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--success-fg)]">
-            {fleetStats.completionPercent}%
-          </p>
-        </div>
-      </section>
+      <LoadingAnnouncer
+        loading={loading && projects.length === 0}
+        message="Loading registered projects…"
+      />
+      {loading && projects.length === 0 ? (
+        <FleetKpiSkeleton />
+      ) : (
+        <section
+          aria-label="Fleet summary"
+          className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4"
+        >
+          <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
+              Registered Projects
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+              {fleetStats.projectCount}
+            </p>
+          </div>
+          <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
+              Active Tasks
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+              {fleetStats.activeTasks}
+            </p>
+          </div>
+          <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
+              In Progress
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--info-fg)]">
+              {fleetStats.inProgress}
+            </p>
+          </div>
+          <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
+              Fleet Completion
+            </p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--success-fg)]">
+              {fleetStats.completionPercent}%
+            </p>
+          </div>
+        </section>
+      )}
 
       {/* Toolbar */}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -237,9 +251,11 @@ export function FleetDashboard({
       ) : null}
 
       {loading && projects.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-muted)]">
-          Loading registered projects…
-        </div>
+        layout === 'table' ? (
+          <FleetTableSkeleton />
+        ) : (
+          <FleetCardsSkeleton />
+        )
       ) : filtered.length === 0 ? (
         <div className="mt-8 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center">
           <FolderOpen className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
@@ -269,7 +285,7 @@ export function FleetDashboard({
           {filtered.map((project) => (
             <article
               key={project.id}
-              className="flex min-w-0 flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors hover:border-[var(--border-strong)]"
+              className="flex min-w-0 flex-col justify-between rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors hover:border-[var(--border-strong)]"
             >
               <div className="min-w-0">
                 <div className="flex items-start justify-between gap-2">

@@ -32,6 +32,7 @@ import type { EditorViewMode } from '../types/hub';
 import { splitFrontmatter } from '../utils/frontmatter';
 import { copyTextToClipboard } from '../utils/handoff';
 import { MarkdownView } from './MarkdownView';
+import { useToast } from './ToastStack';
 
 interface MarkdownEditorProps {
   projectId: string;
@@ -166,6 +167,7 @@ export function MarkdownEditor({
   minHeightClass = 'min-h-[340px]',
   onNavigateRelative,
 }: MarkdownEditorProps) {
+  const toast = useToast();
   const [viewMode, setViewMode] = useState<EditorViewMode>(defaultViewMode);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -413,6 +415,11 @@ export function MarkdownEditor({
     const ok = await copyTextToClipboard(value);
     setDraftCopied(ok);
     setStatusAnnouncement(ok ? 'Draft copied to clipboard.' : 'Copy failed.');
+    if (ok) {
+      toast.info('Copied draft to clipboard');
+    } else {
+      toast.error('Failed to copy draft');
+    }
     window.setTimeout(() => setDraftCopied(false), 2000);
   };
 

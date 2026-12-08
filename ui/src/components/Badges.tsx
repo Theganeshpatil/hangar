@@ -9,36 +9,38 @@ import type {
 } from '../types/hub';
 import { formatTaskStatusLabel } from '../utils/format';
 
+type BadgeTone =
+  | 'neutral'
+  | 'muted'
+  | 'accent'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'info';
+
 export function StorageModeBadge({ mode }: { mode: StorageMode }) {
-  const styles: Record<StorageMode, string> = {
-    'in-repo':
-      'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
-    'shadow-symlink':
-      'border-transparent bg-[var(--accent-soft)] text-[var(--accent)]',
-    shadow:
-      'border-transparent bg-[var(--info-bg)] text-[var(--info-fg)]',
+  const tones: Record<StorageMode, BadgeTone> = {
+    'in-repo': 'neutral',
+    'shadow-symlink': 'accent',
+    shadow: 'info',
   };
 
   return (
-    <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium ${styles[mode]}`}
-    >
+    <span data-tone={tones[mode]} className="hangar-badge font-mono">
       {mode}
     </span>
   );
 }
 
 export function PriorityBadge({ priority }: { priority: Priority }) {
-  const styles: Record<Priority, string> = {
-    high: 'bg-[var(--danger-bg)] text-[var(--danger-fg)]',
-    medium: 'bg-[var(--warning-bg)] text-[var(--warning-fg)]',
-    low: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
+  const tones: Record<Priority, BadgeTone> = {
+    high: 'danger',
+    medium: 'warning',
+    low: 'neutral',
   };
 
   return (
-    <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${styles[priority]}`}
-    >
+    <span data-tone={tones[priority]} className="hangar-badge capitalize">
       {priority}
     </span>
   );
@@ -51,42 +53,38 @@ export function ProjectStatusBadge({
 }) {
   if (!status) {
     return (
-      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span data-tone="muted" className="hangar-badge">
         untracked
       </span>
     );
   }
 
-  const styles: Record<ProjectStatus, string> = {
-    active: 'bg-[var(--success-bg)] text-[var(--success-fg)]',
-    planning: 'bg-[var(--info-bg)] text-[var(--info-fg)]',
-    backlog: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
-    paused: 'bg-[var(--warning-bg)] text-[var(--warning-fg)]',
-    complete: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-    archived: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]',
+  const tones: Record<ProjectStatus, BadgeTone> = {
+    active: 'success',
+    planning: 'info',
+    backlog: 'neutral',
+    paused: 'warning',
+    complete: 'accent',
+    archived: 'muted',
   };
 
   return (
-    <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${styles[status]}`}
-    >
+    <span data-tone={tones[status]} className="hangar-badge capitalize">
       {status}
     </span>
   );
 }
 
 export function TaskStatusBadge({ status }: { status: TaskStatus }) {
-  const styles: Record<TaskStatus, string> = {
-    not_started: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
-    in_progress: 'bg-[var(--info-bg)] text-[var(--info-fg)]',
-    blocked: 'bg-[var(--danger-bg)] text-[var(--danger-fg)]',
-    done: 'bg-[var(--success-bg)] text-[var(--success-fg)]',
+  const tones: Record<TaskStatus, BadgeTone> = {
+    not_started: 'neutral',
+    in_progress: 'info',
+    blocked: 'danger',
+    done: 'success',
   };
 
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${styles[status]}`}
-    >
+    <span data-tone={tones[status]} className="hangar-badge">
       {status === 'in_progress' ? <Lock className="h-3 w-3" /> : null}
       {formatTaskStatusLabel(status)}
     </span>
@@ -94,16 +92,17 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
 }
 
 export function AdrStatusBadge({ status }: { status: AdrStatus }) {
-  const styles: Record<AdrStatus, string> = {
-    proposed: 'bg-[var(--info-bg)] text-[var(--info-fg)]',
-    accepted: 'bg-[var(--success-bg)] text-[var(--success-fg)]',
-    superseded: 'bg-[var(--warning-bg)] text-[var(--warning-fg)]',
-    deprecated: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]',
+  const tones: Record<AdrStatus, BadgeTone> = {
+    proposed: 'info',
+    accepted: 'success',
+    superseded: 'warning',
+    deprecated: 'muted',
   };
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-medium capitalize ${styles[status]}`}
+      data-tone={tones[status]}
+      className="hangar-badge text-[10px] capitalize"
     >
       {status}
     </span>
@@ -118,7 +117,7 @@ export function GitStatusBadges({ git }: { git: GitStatus | null }) {
   }
   if (!git.isGitRepo) {
     return (
-      <span className="inline-flex items-center rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+      <span data-tone="muted" className="hangar-badge">
         No Git repo
       </span>
     );
@@ -130,17 +129,17 @@ export function GitStatusBadges({ git }: { git: GitStatus | null }) {
 
   return (
     <div className="inline-flex flex-wrap items-center gap-1.5">
-      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
+      <span
+        data-tone="neutral"
+        className="hangar-badge font-mono text-[var(--text-primary)]"
+      >
         <GitBranch className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
         {git.branch ?? 'HEAD'}
       </span>
       <span
         title={dirtyTitle}
-        className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${
-          git.dirty
-            ? 'bg-[var(--warning-bg)] text-[var(--warning-fg)]'
-            : 'bg-[var(--success-bg)] text-[var(--success-fg)]'
-        }`}
+        data-tone={git.dirty ? 'warning' : 'success'}
+        className="hangar-badge"
       >
         {git.dirty ? `dirty (${git.changedCount})` : 'clean'}
       </span>

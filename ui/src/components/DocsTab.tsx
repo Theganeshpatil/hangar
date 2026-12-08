@@ -21,6 +21,8 @@ import { patchContractDocument, splitFrontmatter } from '../utils/frontmatter';
 import { AdrStatusBadge } from './Badges';
 import { MarkdownEditor } from './MarkdownEditor';
 import { NewDocModal } from './NewDocModal';
+import { DocumentViewerSkeleton, LoadingAnnouncer } from './Skeletons';
+import { useToast } from './ToastStack';
 
 interface DocsTabProps {
   projectId: string;
@@ -130,6 +132,7 @@ export function DocsTab({
   onDocSaved,
   onNavigateRelative,
 }: DocsTabProps) {
+  const toast = useToast();
   const tree = useMemo(() => buildDocsTree(docs), [docs]);
   const [selectedPath, setSelectedPath] = useState<string | null>(() => {
     if (
@@ -456,6 +459,7 @@ export function DocsTab({
       setRawDraft(nextContent);
       setExternalUpdateNotice(false);
       await onDocSaved();
+      toast.success(`Saved ${selectedPath}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setConflictMessage(
@@ -610,8 +614,9 @@ export function DocsTab({
 
       <section
         aria-label="Document viewer and editor"
-        className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
+        className="min-w-0 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6"
       >
+        <LoadingAnnouncer loading={loading} message="Loading document…" />
         {!selectedPath ? (
           <div className="py-12 text-center">
             <FileText className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
@@ -647,9 +652,7 @@ export function DocsTab({
             </header>
 
             {loading ? (
-              <p className="text-sm text-[var(--text-muted)]">
-                Loading document…
-              </p>
+              <DocumentViewerSkeleton showAdrMeta={isAdrSelected} />
             ) : error ? (
               <p className="text-sm text-[var(--danger-fg)]" role="alert">
                 {error}
@@ -742,6 +745,7 @@ export function DocsTab({
         onClose={() => setCreateModalMode(null)}
         onCreated={async (newPath) => {
           await onDocSaved();
+          toast.success(`Created ${newPath}`);
           setDefaultViewMode('split');
           setSelectedPath(newPath);
         }}

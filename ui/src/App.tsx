@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { hubApi } from './api/client';
 import { AppHeader } from './components/AppHeader';
 import { GlobalSearchPalette } from './components/GlobalSearchPalette';
+import { ToastProvider, useToast } from './components/ToastStack';
 import { useHubEvents } from './hooks/useHubEvents';
 import type {
   ProjectIndex,
@@ -59,7 +60,8 @@ function buildUrl(projectId: string | null, tab: WorkspaceTab): string {
     : `/projects/${encodedId}?tab=${tab}`;
 }
 
-export function App() {
+function AppContent() {
+  const toast = useToast();
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [fleetLoading, setFleetLoading] = useState(true);
@@ -266,13 +268,31 @@ export function App() {
   };
 
   const handleRefreshGit = async (projectId: string) => {
-    const git = await hubApi.refreshGit(projectId);
-    setProjects((prev) =>
-      prev.map((p) => (p.id === projectId ? { ...p, git } : p)),
-    );
-    setActiveProject((prev) =>
-      prev && prev.entry.id === projectId ? { ...prev, git } : prev,
-    );
+    const projectName =
+      (activeProject?.entry.id === projectId
+        ? activeProject.projectDoc?.data.name ?? activeProject.entry.name
+        : undefined) ??
+      projects.find((p) => p.id === projectId)?.name ??
+      projectId;
+
+    try {
+      const git = await hubApi.refreshGit(projectId);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === projectId ? { ...p, git } : p)),
+      );
+      setActiveProject((prev) =>
+        prev && prev.entry.id === projectId ? { ...prev, git } : prev,
+      );
+      const detail = git.isGitRepo
+        ? `${git.branch ?? 'HEAD'} · ${git.dirty ? `${git.changedCount} changed` : 'clean'}`
+        : 'No Git repository';
+      toast.success(`Refreshed Git for ${projectName}`, detail);
+    } catch (err) {
+      toast.error(
+        `Git refresh failed for ${projectName}`,
+        err instanceof Error ? err.message : 'Unable to refresh Git status.',
+      );
+    }
   };
 
   const activeHeaderName = route.projectId
@@ -328,6 +348,7 @@ export function App() {
               const filtered = prev.filter((p) => p.id !== project.id);
               return [...filtered, project];
             });
+            toast.success(`Registered ${project.name}`, `Mode: ${project.mode}`);
             void loadFleet();
           }}
         />
@@ -357,6 +378,14 @@ export function App() {
         onSelectHit={handleSelectSearchHit}
       />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <ToastProvider>
+      <AppContent />
+    </ToastProvider>
   );
 }
 
