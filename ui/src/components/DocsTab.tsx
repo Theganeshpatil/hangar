@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -18,6 +27,7 @@ import type {
 } from '../types/hub';
 import { formatBytes, formatRelativeTimestamp } from '../utils/format';
 import { patchContractDocument, splitFrontmatter } from '../utils/frontmatter';
+import { isSaveShortcut } from '../utils/keyboard';
 import { AdrStatusBadge } from './Badges';
 import { MarkdownEditor } from './MarkdownEditor';
 import { NewDocModal } from './NewDocModal';
@@ -179,6 +189,11 @@ export function DocsTab({
   const [createModalMode, setCreateModalMode] = useState<'doc' | 'adr' | null>(
     null,
   );
+  const [pendingSelectPath, setPendingSelectPath] = useState<string | null>(
+    null,
+  );
+  const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
+  const discardNoticeId = useId();
 
   const selectedAdr = useMemo(
     () => decisions.find((d) => d.relativePath === selectedPath) ?? null,
@@ -216,6 +231,7 @@ export function DocsTab({
       return;
     }
     lastHandledFocusKeyRef.current = focusKey;
+    setPendingSelectPath(null);
     setDefaultViewMode('preview');
     setSelectedPath(focusedDocPath);
     const segments = focusedDocPath.split('/');
@@ -245,6 +261,12 @@ export function DocsTab({
 
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (!isDirty) {
+      setPendingSelectPath(null);
+    }
+  }, [isDirty]);
 
   const loadedPathRef = useRef<string | null>(null);
 
@@ -475,6 +497,45 @@ export function DocsTab({
     }
   };
 
+  const requestSelectDoc = (nextPath: string) => {
+    if (nextPath === selectedPath) {
+      return;
+    }
+    if (isDirty) {
+      setPendingSelectPath(nextPath);
+      queueMicrotask(() => {
+        keepEditingBtnRef.current?.focus();
+      });
+      return;
+    }
+    setPendingSelectPath(null);
+    setDefaultViewMode('preview');
+    setSelectedPath(nextPath);
+  };
+
+  const handleConfirmSwitchDoc = () => {
+    const target = pendingSelectPath;
+    setPendingSelectPath(null);
+    if (target) {
+      setDefaultViewMode('preview');
+      setSelectedPath(target);
+    }
+  };
+
+  const handleKeepEditingDoc = () => {
+    setPendingSelectPath(null);
+  };
+
+  const handleEditorKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || !isSaveShortcut(e)) {
+      return;
+    }
+    e.preventDefault();
+    if (!saving) {
+      void handleSave();
+    }
+  };
+
   const renderNodes = (nodes: TreeNode[], depth: number) => {
     return nodes.map((node) => {
       if (node.type === 'dir') {
@@ -511,10 +572,7 @@ export function DocsTab({
         <button
           key={node.path}
           type="button"
-          onClick={() => {
-            setDefaultViewMode('preview');
-            setSelectedPath(node.path);
-          }}
+          onClick={() => requestSelectDoc(node.path)}
           style={{ paddingLeft: `${depth * 14 + 24}px` }}
           className={`flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs transition-colors ${
             active
@@ -563,10 +621,7 @@ export function DocsTab({
                   <button
                     key={adr.relativePath}
                     type="button"
-                    onClick={() => {
-                      setDefaultViewMode('preview');
-                      setSelectedPath(adr.relativePath);
-                    }}
+                    onClick={() => requestSelectDoc(adr.relativePath)}
                     className={`flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
                       active
                         ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
@@ -651,6 +706,57 @@ export function DocsTab({
               ) : null}
             </header>
 
+            <div className="mb-3 grid rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-3 py-2">
+              <div
+                style={{ visibility: pendingSelectPath ? 'hidden' : 'visible' }}
+                aria-hidden={pendingSelectPath !== null}
+                className="col-start-1 row-start-1 flex min-h-7 items-center justify-between gap-2 text-xs text-[var(--text-muted)]"
+              >
+                <span>
+                  {isDirty
+                    ? 'Unsaved changes · Cmd/Ctrl+S to save'
+                    : 'Cmd/Ctrl+S to save'}
+                </span>
+              </div>
+              <div
+                data-confirm-discard={pendingSelectPath ? 'open' : 'closed'}
+                style={{ visibility: pendingSelectPath ? 'visible' : 'hidden' }}
+                aria-hidden={pendingSelectPath === null}
+                className="col-start-1 row-start-1 flex min-h-7 flex-wrap items-center justify-between gap-2"
+              >
+                <p
+                  id={discardNoticeId}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--warning-fg)]"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Unsaved changes in {selectedPath}. Discard and switch?
+                  </span>
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-describedby={discardNoticeId}
+                    tabIndex={pendingSelectPath ? 0 : -1}
+                    onClick={handleConfirmSwitchDoc}
+                    className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--danger-fg)] transition-opacity hover:opacity-90"
+                  >
+                    Discard Changes
+                  </button>
+                  <button
+                    ref={keepEditingBtnRef}
+                    type="button"
+                    aria-describedby={discardNoticeId}
+                    tabIndex={pendingSelectPath ? 0 : -1}
+                    onClick={handleKeepEditingDoc}
+                    className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)]"
+                  >
+                    Keep Editing
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {loading ? (
               <DocumentViewerSkeleton showAdrMeta={isAdrSelected} />
             ) : error ? (
@@ -658,7 +764,7 @@ export function DocsTab({
                 {error}
               </p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3" onKeyDown={handleEditorKeyDown}>
                 {isAdrSelected && !rawYamlMode ? (
                   <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-3">
                     <label className="block text-[11px] font-medium text-[var(--text-secondary)] sm:col-span-2">

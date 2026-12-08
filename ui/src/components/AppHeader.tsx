@@ -1,4 +1,4 @@
-import { Layers, Search } from 'lucide-react';
+import { CircleHelp, Layers, Search } from 'lucide-react';
 import type { SseConnectionState } from '../hooks/useHubEvents';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -7,6 +7,7 @@ interface AppHeaderProps {
   sseState: SseConnectionState;
   onNavigateHome: () => void;
   onOpenSearch: () => void;
+  onOpenShortcuts: () => void;
 }
 
 export function AppHeader({
@@ -14,6 +15,7 @@ export function AppHeader({
   sseState,
   onNavigateHome,
   onOpenSearch,
+  onOpenShortcuts,
 }: AppHeaderProps) {
   const sseLabel =
     sseState === 'live'
@@ -77,6 +79,15 @@ export function AppHeader({
             />
             <span>{sseLabel}</span>
           </span>
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
           <ThemeToggle />
         </div>
       </div>

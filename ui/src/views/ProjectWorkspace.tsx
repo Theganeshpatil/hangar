@@ -47,6 +47,10 @@ import {
   type UnarchiveTargetStatus,
 } from '../components/UnarchiveTaskModal';
 import { formatTaskStatusLabel } from '../utils/format';
+import {
+  hasOpenModalDialog,
+  isShortcutTargetEditable,
+} from '../utils/keyboard';
 
 interface ProjectWorkspaceProps {
   project: ProjectIndex | null;
@@ -131,6 +135,49 @@ export function ProjectWorkspace({
       setSelectedTaskId(focusTarget.taskId);
     }
   }, [project, focusTarget]);
+
+  const hasProject = project !== null;
+  useEffect(() => {
+    if (!hasProject) {
+      return;
+    }
+
+    const onWorkspaceKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      ) {
+        return;
+      }
+
+      if (isShortcutTargetEditable(e) || hasOpenModalDialog()) {
+        return;
+      }
+
+      if (e.key === 'c') {
+        e.preventDefault();
+        setNewTaskModalOpen(true);
+        return;
+      }
+
+      if (e.key >= '1' && e.key <= '6') {
+        const target = TABS[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          onChangeTab(target.id);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onWorkspaceKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onWorkspaceKeyDown);
+    };
+  }, [hasProject, onChangeTab]);
 
   const searchMatchesProject = Boolean(
     project && focusTarget && project.entry.id === focusTarget.projectId,
@@ -565,6 +612,7 @@ export function ProjectWorkspace({
         <button
           type="button"
           onClick={() => setNewTaskModalOpen(true)}
+          title="New Task (c)"
           className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)]"
         >
           <Plus className="h-4 w-4" />
@@ -578,7 +626,7 @@ export function ProjectWorkspace({
         aria-label="Project workspace views"
         className="hangar-tabs-scroller mt-5"
       >
-        {TABS.map((tab) => {
+        {TABS.map((tab, idx) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
@@ -587,6 +635,7 @@ export function ProjectWorkspace({
               type="button"
               role="tab"
               aria-selected={active}
+              title={`${tab.label} (${idx + 1})`}
               onClick={() => onChangeTab(tab.id)}
               className={`inline-flex shrink-0 items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
                 active

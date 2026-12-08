@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { hubApi } from './api/client';
 import { AppHeader } from './components/AppHeader';
 import { GlobalSearchPalette } from './components/GlobalSearchPalette';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { ToastProvider, useToast } from './components/ToastStack';
 import { useHubEvents } from './hooks/useHubEvents';
+import {
+  hasOpenModalDialog,
+  isShortcutTargetEditable,
+} from './utils/keyboard';
 import type {
   ProjectIndex,
   ProjectSummary,
@@ -72,6 +77,9 @@ function AppContent() {
   const [projectError, setProjectError] = useState<string | null>(null);
   const [docsRefreshKey, setDocsRefreshKey] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsOpenRef = useRef(shortcutsOpen);
+  shortcutsOpenRef.current = shortcutsOpen;
   const [focusTarget, setFocusTarget] = useState<WorkspaceFocusTarget | null>(
     null,
   );
@@ -154,8 +162,38 @@ function AppContent() {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setShortcutsOpen(false);
         setSearchOpen((prev) => !prev);
+        return;
       }
+
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.key !== '?'
+      ) {
+        return;
+      }
+
+      if (isShortcutTargetEditable(e)) {
+        return;
+      }
+
+      if (shortcutsOpenRef.current) {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        return;
+      }
+
+      if (hasOpenModalDialog()) {
+        return;
+      }
+
+      e.preventDefault();
+      setShortcutsOpen(true);
     };
     window.addEventListener('popstate', onPopState);
     window.addEventListener('keydown', onGlobalKeyDown);
@@ -309,6 +347,7 @@ function AppContent() {
         sseState={sseState}
         onNavigateHome={() => navigate(null)}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {route.notFound ? (
@@ -376,6 +415,11 @@ function AppContent() {
         currentProjectName={activeHeaderName}
         onClose={() => setSearchOpen(false)}
         onSelectHit={handleSelectSearchHit}
+      />
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
     </div>
   );

@@ -2022,4 +2022,497 @@ describe('Hangar Web UI', () => {
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
     expect(css).toContain('safe-area-inset-bottom');
   });
+
+  it('guards dirty TaskDetailDrawer close on Esc, Close button, and backdrop click without shifting controls', async () => {
+    const t001Raw =
+      '---\n' +
+      'id: T-001\n' +
+      'title: First Backlog Task\n' +
+      'status: not_started\n' +
+      'priority: high\n' +
+      'milestone: "M2: Hub & Web UI"\n' +
+      'tags: [ui]\n' +
+      'created: 2026-12-08\n' +
+      'updated: 2026-12-08\n' +
+      '---\n' +
+      '\n## Goal & Context\n\nFirst task details.\n';
+
+    let projectState = makeSampleProjectIndex();
+    const docStore = new Map<string, { content: string; contentHash: string }>([
+      [
+        'tasks/T-001-first-task.md',
+        { content: t001Raw, contentHash: 'hash-t001' },
+      ],
+    ]);
+    const savedPuts: Array<{ relPath: string; content: string }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url.startsWith('/api/projects/hangar/docs/')) {
+        const relPath = decodeURIComponent(
+          url.replace('/api/projects/hangar/docs/', ''),
+        );
+        if (!init?.method || init.method === 'GET') {
+          const entry = docStore.get(relPath);
+          return entry
+            ? jsonResponse({ relativePath: relPath, ...entry })
+            : jsonResponse({ error: 'Not found' }, 404);
+        }
+        if (init.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { content: string };
+          savedPuts.push({ relPath, content: body.content });
+          const nextHash = `hash-t001-v${savedPuts.length + 1}`;
+          docStore.set(relPath, { content: body.content, contentHash: nextHash });
+          const titleMatch = /^title:\s*(.+)$/m.exec(body.content);
+          if (titleMatch?.[1]) {
+            const nextTitle = titleMatch[1].trim();
+            projectState = {
+              ...projectState,
+              tasks: projectState.tasks.map((t) =>
+                t.id === 'T-001'
+                  ? {
+                      ...t,
+                      contentHash: nextHash,
+                      data: { ...t.data, title: nextTitle },
+                    }
+                  : t,
+              ),
+            };
+          }
+          return jsonResponse({
+            relativePath: relPath,
+            contentHash: nextHash,
+            created: false,
+          });
+        }
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+    fireEvent.click(await screen.findByText('First Backlog Task'));
+
+    const editor = await screen.findByLabelText('Markdown editor for T-001');
+    await waitFor(() => {
+      expect((editor as HTMLTextAreaElement).value).toContain(
+        'First task details.',
+      );
+    });
+
+    const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      top: 100,
+      right: 600,
+      bottom: 600,
+      width: 500,
+      height: 500,
+      x: 100,
+      y: 100,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // Edit title input so task becomes dirty
+    const titleInput = within(dialog).getByLabelText('Edit task title');
+    fireEvent.change(titleInput, { target: { value: 'Edited Task Title' } });
+    expect(dialog).toHaveAttribute('closedby', 'none');
+
+    // 1. Intercept cancel (Esc) while dirty -> stays open and shows inline confirmation
+    const cancelEv = new Event('cancel', { cancelable: true });
+    act(() => {
+      dialog.dispatchEvent(cancelEv);
+    });
+    expect(cancelEv.defaultPrevented).toBe(true);
+    expect(dialog).toHaveAttribute('open', '');
+
+    const confirmRegion = dialog.querySelector('[data-confirm-discard="open"]')!;
+    expect(confirmRegion).toBeInTheDocument();
+    const keepBtn = within(dialog).getByRole('button', {
+      name: 'Keep Editing',
+    });
+    const discardBtn = within(dialog).getByRole('button', {
+      name: 'Discard Changes',
+    });
+    const noticeId = keepBtn.getAttribute('aria-describedby');
+    expect(noticeId).toBeTruthy();
+    expect(discardBtn).toHaveAttribute('aria-describedby', noticeId);
+    expect(document.getElementById(noticeId!)?.textContent).toMatch(
+      /Unsaved changes will be lost/i,
+    );
+
+    // Keep Editing hides confirmation and preserves edited draft
+    fireEvent.click(keepBtn);
+    expect(
+      dialog.querySelector('[data-confirm-discard="closed"]'),
+    ).toBeInTheDocument();
+    expect((titleInput as HTMLInputElement).value).toBe('Edited Task Title');
+
+    // 2. Escape keydown while dirty also prompts confirmation
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(
+      dialog.querySelector('[data-confirm-discard="open"]'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Keep Editing' }),
+    );
+
+    // 3. Clicking Close dialog button while dirty prompts confirmation
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    expect(
+      dialog.querySelector('[data-confirm-discard="open"]'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Keep Editing' }),
+    );
+
+    // 4. Backdrop outside pointerdown/pointerup prompts confirmation (inside click does not)
+    fireEvent.pointerDown(dialog, { clientX: 250, clientY: 250 });
+    fireEvent.pointerUp(dialog, { clientX: 250, clientY: 250 });
+    expect(
+      dialog.querySelector('[data-confirm-discard="closed"]'),
+    ).toBeInTheDocument();
+
+    fireEvent.pointerDown(dialog, { clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(dialog, { clientX: 10, clientY: 10 });
+    expect(
+      dialog.querySelector('[data-confirm-discard="open"]'),
+    ).toBeInTheDocument();
+
+    // 5. Cmd+S inside structured title input saves changes and clears dirty guard
+    fireEvent.keyDown(titleInput, { key: 's', metaKey: true });
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(1);
+    });
+    expect(savedPuts[0]!.content).toContain('title: Edited Task Title');
+
+    // Clean dialog closes immediately without confirmation
+    await waitFor(() => {
+      expect(dialog).toHaveAttribute('closedby', 'any');
+    });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Re-open, dirty again, and confirm Discard Changes closes dialog
+    fireEvent.click(await screen.findByText('Edited Task Title'));
+    const reopenedDialog = screen.getByRole('dialog');
+    const reopenedTitle = within(reopenedDialog).getByLabelText(
+      'Edit task title',
+    );
+    fireEvent.change(reopenedTitle, { target: { value: 'Temp Unsaved' } });
+    fireEvent.click(
+      within(reopenedDialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    fireEvent.click(
+      within(reopenedDialog).getByRole('button', { name: 'Discard Changes' }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('guards dirty exits and supports Cmd/Ctrl+S in ProjectOverviewTab and DocsTab', async () => {
+    const projectRaw =
+      '---\n' +
+      'id: hangar\n' +
+      'name: Hangar\n' +
+      'status: active\n' +
+      'priority: high\n' +
+      'stack: [typescript, react]\n' +
+      'created: 2026-12-08\n' +
+      'updated: 2026-12-08\n' +
+      '---\n' +
+      '\n## Overview\n\nHangar project overview.\n';
+
+    const adrRaw =
+      '---\n' +
+      'id: ADR-001\n' +
+      'title: Filesystem as Database\n' +
+      'status: accepted\n' +
+      'date: 2026-12-08\n' +
+      '---\n' +
+      '\n## Context\n\nKeep state in Markdown.\n';
+
+    const projectState = makeSampleProjectIndex({
+      decisions: [
+        {
+          id: 'ADR-001',
+          fileName: 'ADR-001-filesystem-as-db.md',
+          relativePath: 'decisions/ADR-001-filesystem-as-db.md',
+          contentHash: 'adr-001-hash',
+          data: {
+            id: 'ADR-001',
+            title: 'Filesystem as Database',
+            status: 'accepted',
+            date: '2026-12-08',
+          },
+          body: '\n## Context\n\nKeep state in Markdown.\n',
+        },
+      ],
+    });
+
+    const docStore = new Map<string, { content: string; contentHash: string }>([
+      ['project.md', { content: projectRaw, contentHash: 'proj-hash' }],
+      [
+        'decisions/ADR-001-filesystem-as-db.md',
+        { content: adrRaw, contentHash: 'adr-001-hash' },
+      ],
+      [
+        'architecture.md',
+        { content: '# Architecture\n\nSystem architecture.\n', contentHash: 'doc-arch' },
+      ],
+    ]);
+    const savedPuts: Array<{ relPath: string; content: string }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url.startsWith('/api/projects/hangar/docs/')) {
+        const relPath = decodeURIComponent(
+          url.replace('/api/projects/hangar/docs/', ''),
+        );
+        if (!init?.method || init.method === 'GET') {
+          const entry = docStore.get(relPath);
+          return entry
+            ? jsonResponse({ relativePath: relPath, ...entry })
+            : jsonResponse({ error: 'Not found' }, 404);
+        }
+        if (init.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { content: string };
+          savedPuts.push({ relPath, content: body.content });
+          const nextHash = `hash-${savedPuts.length}`;
+          docStore.set(relPath, { content: body.content, contentHash: nextHash });
+          return jsonResponse({
+            relativePath: relPath,
+            contentHash: nextHash,
+            created: false,
+          });
+        }
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+
+    // Switch to Overview tab and edit project.md
+    fireEvent.click(await screen.findByRole('tab', { name: /^Overview/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit project\.md/i }));
+
+    const nameInput = await screen.findByLabelText('Edit project name');
+    fireEvent.change(nameInput, { target: { value: 'Hangar Renamed' } });
+
+    // Close Editor while dirty -> prompts Keep Editing / Discard Changes
+    fireEvent.click(screen.getByRole('button', { name: /Close Editor/i }));
+    expect(
+      document.querySelector('[data-confirm-discard="open"]'),
+    ).toBeInTheDocument();
+
+    const overviewKeep = screen.getByRole('button', { name: 'Keep Editing' });
+    expect(overviewKeep.getAttribute('aria-describedby')).toBeTruthy();
+    fireEvent.click(overviewKeep);
+    expect(screen.getByLabelText('Edit project name')).toBeInTheDocument();
+
+    // Ctrl+S inside Name input saves project.md
+    fireEvent.keyDown(nameInput, { key: 's', ctrlKey: true });
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(1);
+    });
+    expect(savedPuts[0]!.relPath).toBe('project.md');
+    expect(savedPuts[0]!.content).toContain('name: Hangar Renamed');
+
+    // Edit again and Discard Changes closes editor
+    fireEvent.change(nameInput, { target: { value: 'Unsaved Name' } });
+    fireEvent.click(screen.getByRole('button', { name: /Close Editor/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }));
+    expect(screen.queryByLabelText('Edit project name')).not.toBeInTheDocument();
+
+    // Switch to Docs tab -> edit architecture.md and guard switching to ADR-001
+    fireEvent.click(screen.getByRole('tab', { name: /^Docs/i }));
+    await screen.findByText(/System architecture\./i);
+    fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+    const archEditor = await screen.findByLabelText(
+      'Markdown editor for architecture.md',
+    );
+    await waitFor(() => {
+      expect((archEditor as HTMLTextAreaElement).value).toContain(
+        'System architecture.',
+      );
+    });
+    fireEvent.change(archEditor, {
+      target: { value: '# Architecture\n\nUnsaved edits.\n' },
+    });
+
+    // Click ADR-001 in sidebar while dirty -> prompts Keep/Discard
+    fireEvent.click(screen.getByText(/Filesystem as Database/i));
+    expect(
+      document.querySelector('[data-confirm-discard="open"]'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }));
+    expect(
+      screen.getByLabelText('Markdown editor for architecture.md'),
+    ).toBeInTheDocument();
+
+    // Click ADR-001 again -> Discard Changes switches to ADR-001
+    fireEvent.click(screen.getByText(/Filesystem as Database/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }));
+
+    const adrTitleInput = await screen.findByLabelText('Edit ADR title');
+    await waitFor(() => {
+      expect((adrTitleInput as HTMLInputElement).value).toBe(
+        'Filesystem as Database',
+      );
+    });
+
+    // Cmd+S inside structured ADR title input saves ADR
+    fireEvent.change(adrTitleInput, {
+      target: { value: 'Filesystem as Source of Truth' },
+    });
+    fireEvent.keyDown(adrTitleInput, { key: 's', metaKey: true });
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(2);
+    });
+    expect(savedPuts[1]!.relPath).toBe('decisions/ADR-001-filesystem-as-db.md');
+    expect(savedPuts[1]!.content).toContain(
+      'title: Filesystem as Source of Truth',
+    );
+  });
+
+  it('supports workspace shortcuts (c, 1-6, ?), suppresses them inside inputs/dialogs, and renders KeyboardShortcutsModal', async () => {
+    const projectState = makeSampleProjectIndex();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
+    await screen.findByText('First Backlog Task');
+    await act(async () => {});
+
+    // 1-6 switch workspace tabs
+    fireEvent.keyDown(window, { key: '2' });
+    expect(screen.getByRole('tab', { name: /^Table/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(window, { key: '3' });
+    expect(screen.getByRole('tab', { name: /^Overview/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(window, { key: '4' });
+    expect(screen.getByRole('tab', { name: /^Docs/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(window, { key: '5' });
+    expect(screen.getByRole('tab', { name: /^Archive/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(window, { key: '6' });
+    expect(
+      screen.getByRole('tab', { name: /^Progress Log/i }),
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: '1' });
+    expect(screen.getByRole('tab', { name: /^Board/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // Shortcuts do NOT fire when typing inside an input/textarea
+    fireEvent.keyDown(window, { key: '2' });
+    const tableFilter = await screen.findByLabelText('Filter tasks');
+    tableFilter.focus();
+    fireEvent.keyDown(tableFilter, { key: '1' });
+    fireEvent.keyDown(tableFilter, { key: 'c' });
+    fireEvent.keyDown(tableFilter, { key: '?', shiftKey: true });
+    expect(screen.getByRole('tab', { name: /^Table/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    tableFilter.blur();
+
+    // 'c' opens NewTaskModal and suppresses other shortcuts while modal is open
+    fireEvent.keyDown(window, { key: 'c' });
+    const newTaskDialog = screen.getByRole('dialog') as HTMLDialogElement;
+    expect(
+      within(newTaskDialog).getByText('Create New Task'),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    expect(screen.getByRole('tab', { name: /^Table/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(
+      within(screen.getByRole('dialog')).getByText('Create New Task'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(newTaskDialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // '?' opens KeyboardShortcutsModal listing all active shortcuts
+    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    const helpDialog = screen.getByRole('dialog') as HTMLDialogElement;
+    expect(
+      within(helpDialog).getByRole('heading', { name: 'Keyboard Shortcuts' }),
+    ).toBeInTheDocument();
+    expect(within(helpDialog).getByText('⌘K')).toBeInTheDocument();
+    expect(within(helpDialog).getByText('⌘S')).toBeInTheDocument();
+    expect(
+      within(helpDialog).getByText('Create new task'),
+    ).toBeInTheDocument();
+    expect(
+      within(helpDialog).getByText('Switch to Progress Log tab'),
+    ).toBeInTheDocument();
+
+    // Pressing Esc/cancel on clean KeyboardShortcutsModal is not prevented and closes cleanly
+    const cancelEv = new Event('cancel', { cancelable: true });
+    act(() => {
+      helpDialog.dispatchEvent(cancelEv);
+    });
+    expect(cancelEv.defaultPrevented).toBe(false);
+    // Simulate browser closing dialog after uncanceled Esc, then re-open via AppHeader '?' button
+    fireEvent.click(
+      within(helpDialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Keyboard shortcuts' }),
+    );
+    expect(
+      within(screen.getByRole('dialog')).getByRole('heading', {
+        name: 'Keyboard Shortcuts',
+      }),
+    ).toBeInTheDocument();
+  });
 });

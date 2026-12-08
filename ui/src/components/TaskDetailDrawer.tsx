@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Archive, ArchiveRestore, Lock, Unlock } from 'lucide-react';
 import { parseDocument, stringify } from 'yaml';
 import { ApiError, hubApi } from '../api/client';
@@ -15,6 +15,7 @@ import {
   patchContractDocument,
   splitFrontmatter,
 } from '../utils/frontmatter';
+import { isSaveShortcut } from '../utils/keyboard';
 import { PriorityBadge, TaskStatusBadge } from './Badges';
 import { CopyHandoffButton } from './CopyHandoffButton';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -309,6 +310,16 @@ export function TaskDetailDrawer({
     }
   };
 
+  const handleEditorKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || !isSaveShortcut(e)) {
+      return;
+    }
+    e.preventDefault();
+    if (!isReadOnly && !saving) {
+      void handleSave();
+    }
+  };
+
   const readOnlyBanner = task ? (
     editState === 'archived_readonly' ? (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
@@ -355,11 +366,12 @@ export function TaskDetailDrawer({
       open={task !== null}
       onClose={onClose}
       size="editor"
+      hasUnsavedChanges={isDirty}
       title={task ? `${task.id} · ${task.data.title}` : 'Task Details'}
       subtitle={task ? task.relativePath : undefined}
     >
       {task ? (
-        <div className="space-y-4">
+        <div className="space-y-4" onKeyDown={handleEditorKeyDown}>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <TaskStatusBadge status={task.data.status} />

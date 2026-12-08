@@ -1,5 +1,6 @@
 # Progress Log
 
+- **2026-12-08** — (`T-010`) Added workspace keyboard shortcuts (c, 1-6, ?, Cmd/Ctrl+S in metadata inputs), KeyboardShortcutsModal with AppHeader trigger, and non-shifting dirty-close/exit guards for TaskDetailDrawer, ProjectOverviewTab, and DocsTab; verified via typecheck, 76/76 tests, and production build.
 - **2026-12-08** — (`T-013`) Added semantic design token scale, accessible ToastProvider/useToast notification stack, and layout-matched structural skeletons; verified typecheck, 73 tests, and build
 - **2026-12-08** — (`T-007`) Shipped Cmd+K cross-repo search (/api/search), split-pane Archive viewer with status-selectable Un-archive modal, and date-grouped Progress Log timeline with Quick Log & raw view (66/66 tests passing)
 - **2026-12-08** — (`T-006`) Shipped split Markdown editor/preview with Mermaid & URL sanitization, clipboard/drag-drop image paste, soft-lock & 409 Conflict reload UX, ADR/doc editing & creation in Docs tab, and 1-Click Agent Handoff (62/62 tests passing)
