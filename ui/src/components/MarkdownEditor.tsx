@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useId,
@@ -11,32 +13,39 @@ import {
 } from 'react';
 import {
   AlertTriangle,
-  Bold,
-  CheckSquare,
-  Code,
-  Columns2,
+  Blocks,
+  Code2,
   Copy,
-  Eye,
   FileCode2,
-  Heading2,
   ImagePlus,
-  Italic,
-  Link,
-  Pencil,
   RefreshCw,
   Save,
-  Workflow,
 } from 'lucide-react';
 import { ApiError, hubApi } from '../api/client';
 import type { EditorViewMode } from '../types/hub';
 import { splitFrontmatter } from '../utils/frontmatter';
 import { copyTextToClipboard } from '../utils/handoff';
 import {
+  buildAssetMarkdownSnippet,
+  collectClipboardAssetFiles,
+  normalizePastedFile,
+} from '../utils/markdownAssets';
+import {
   getEditorViewModePreference,
   setEditorViewModePreference,
 } from '../utils/preferences';
+import type {
+  BlockEditorCanvasHandle,
+  UploadedAssetResult,
+} from './editor/BlockEditorCanvas';
 import { MarkdownView } from './MarkdownView';
 import { useToast } from './ToastStack';
+
+const LazyBlockEditorCanvas = lazy(() =>
+  import('./editor/BlockEditorCanvas').then((mod) => ({
+    default: mod.BlockEditorCanvas,
+  })),
+);
 
 interface MarkdownEditorProps {
   projectId: string;
@@ -60,92 +69,8 @@ interface MarkdownEditorProps {
   ariaLabel?: string;
   minHeightClass?: string;
   onNavigateRelative?: (href: string) => boolean;
-}
-
-const MIME_EXT_MAP: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/gif': '.gif',
-  'image/webp': '.webp',
-  'image/svg+xml': '.svg',
-  'application/pdf': '.pdf',
-};
-
-function formatAssetTimestamp(date: Date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  const ss = String(date.getSeconds()).padStart(2, '0');
-  return `${y}${m}${d}-${hh}${mm}${ss}`;
-}
-
-function normalizePastedFile(file: File): File {
-  const rawName = (file.name || '').trim();
-  const lower = rawName.toLowerCase();
-  const isGeneric =
-    !rawName ||
-    lower === 'image.png' ||
-    lower === 'image.jpg' ||
-    lower === 'image.jpeg' ||
-    lower === 'blob';
-
-  if (!isGeneric) {
-    return file;
-  }
-
-  const normalizedMime = (file.type || '')
-    .toLowerCase()
-    .split(';')[0]
-    ?.trim();
-  const extFromMime = normalizedMime ? MIME_EXT_MAP[normalizedMime] : undefined;
-  const dotIdx = rawName.lastIndexOf('.');
-  const extFromName = dotIdx > 0 ? rawName.slice(dotIdx).toLowerCase() : '';
-  const ext = extFromMime ?? (extFromName || '.png');
-  const syntheticName = `${formatAssetTimestamp()}-pasted${ext}`;
-
-  return new File([file], syntheticName, {
-    type: file.type || 'image/png',
-  });
-}
-
-function collectClipboardAssetFiles(data: DataTransfer | null): File[] {
-  if (!data) {
-    return [];
-  }
-  const files: File[] = [];
-  if (data.items && data.items.length > 0) {
-    for (const item of Array.from(data.items)) {
-      if (item.kind === 'file') {
-        const f = item.getAsFile();
-        if (f && (f.type.startsWith('image/') || f.type === 'application/pdf')) {
-          files.push(f);
-        }
-      }
-    }
-  }
-  if (files.length === 0 && data.files && data.files.length > 0) {
-    for (const f of Array.from(data.files)) {
-      if (
-        f.type.startsWith('image/') ||
-        f.type === 'application/pdf' ||
-        /\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(f.name)
-      ) {
-        files.push(f);
-      }
-    }
-  }
-  return files;
-}
-
-function buildAssetMarkdownSnippet(fileName: string, markdownPath: string, mimeType: string): string {
-  const stem = fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-  const label = stem || 'attachment';
-  if (mimeType === 'application/pdf' || markdownPath.toLowerCase().endsWith('.pdf')) {
-    return `[${label}](${markdownPath})`;
-  }
-  return `![${label}](${markdownPath})`;
+  onToggleCheckbox?: (checkboxIndex: number, nextChecked: boolean) => void;
+  checkboxesDisabled?: boolean;
 }
 
 export function MarkdownEditor({
@@ -158,7 +83,7 @@ export function MarkdownEditor({
   isDirty = false,
   readOnly = false,
   readOnlyBanner,
-  defaultViewMode = 'split',
+  defaultViewMode = 'block',
   rawYamlSupported = false,
   rawYamlMode = false,
   onToggleRawYaml,
@@ -166,10 +91,12 @@ export function MarkdownEditor({
   conflictMessage = null,
   onReloadFromDisk,
   externalUpdateNotice = false,
-  placeholder = 'Write Markdown here… Paste or drag-and-drop images to attach.',
+  placeholder = "Type '/' for commands, or paste images/PDFs…",
   ariaLabel = 'Markdown editor',
   minHeightClass = 'min-h-[340px]',
   onNavigateRelative,
+  onToggleCheckbox,
+  checkboxesDisabled = false,
 }: MarkdownEditorProps) {
   const toast = useToast();
   const [viewMode, setViewMode] = useState<EditorViewMode>(
@@ -182,6 +109,7 @@ export function MarkdownEditor({
   const [draftCopied, setDraftCopied] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const blockCanvasRef = useRef<BlockEditorCanvasHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef(value);
@@ -190,6 +118,9 @@ export function MarkdownEditor({
   const previewId = useId();
 
   const handleSelectViewMode = (next: EditorViewMode) => {
+    if (rawYamlMode && onToggleRawYaml) {
+      onToggleRawYaml();
+    }
     setViewMode(next);
     setEditorViewModePreference(next);
   };
@@ -200,24 +131,21 @@ export function MarkdownEditor({
     }
   }, [defaultViewMode]);
 
-  const prevRawYamlModeRef = useRef(rawYamlMode);
-  useEffect(() => {
-    const wasRaw = prevRawYamlModeRef.current;
-    prevRawYamlModeRef.current = rawYamlMode;
-    if (!wasRaw && rawYamlMode && viewMode === 'preview') {
-      setViewMode('edit');
-    }
-  }, [rawYamlMode, viewMode]);
-
   // Roving tabindex fallback for toolbar when native focusgroup is unsupported
   useEffect(() => {
     const bar = toolbarRef.current;
-    if (!bar || typeof HTMLElement === 'undefined' || 'focusGroup' in HTMLElement.prototype) {
+    if (
+      !bar ||
+      typeof HTMLElement === 'undefined' ||
+      'focusGroup' in HTMLElement.prototype
+    ) {
       return;
     }
 
     const getItems = () =>
-      Array.from(bar.querySelectorAll<HTMLButtonElement>('button[type="button"]'));
+      Array.from(
+        bar.querySelectorAll<HTMLButtonElement>('button[type="button"]'),
+      );
 
     const initTabStops = () => {
       const items = getItems();
@@ -285,7 +213,7 @@ export function MarkdownEditor({
     };
   }, [readOnly, rawYamlSupported, onSave]);
 
-  const insertAtCursor = useCallback(
+  const insertAtTextareaCursor = useCallback(
     (snippet: string, selectStartOffset?: number, selectEndOffset?: number) => {
       const current = valueRef.current;
       const el = textareaRef.current;
@@ -302,7 +230,9 @@ export function MarkdownEditor({
           return;
         }
         const nextStart =
-          selectStartOffset !== undefined ? start + selectStartOffset : start + snippet.length;
+          selectStartOffset !== undefined
+            ? start + selectStartOffset
+            : start + snippet.length;
         const nextEnd =
           selectEndOffset !== undefined ? start + selectEndOffset : nextStart;
         target.focus();
@@ -312,44 +242,32 @@ export function MarkdownEditor({
     [onChange],
   );
 
-  const wrapSelection = useCallback(
-    (prefix: string, suffix: string, fallbackText: string) => {
-      const current = valueRef.current;
-      const el = textareaRef.current;
-      const start = el ? (el.selectionStart ?? current.length) : current.length;
-      const end = el ? (el.selectionEnd ?? start) : start;
-      const selected = current.slice(start, end) || fallbackText;
-      const snippet = `${prefix}${selected}${suffix}`;
-      insertAtCursor(snippet, prefix.length, prefix.length + selected.length);
-    },
-    [insertAtCursor],
-  );
-
-  const uploadAndInsertFiles = useCallback(
-    async (files: File[]) => {
+  const uploadFiles = useCallback(
+    async (files: File[]): Promise<UploadedAssetResult[]> => {
       if (readOnly || files.length === 0) {
-        return;
+        return [];
       }
       setUploading(true);
       setUploadError(null);
       setStatusAnnouncement('Uploading attachment…');
 
       try {
-        const snippets: string[] = [];
+        const uploaded: UploadedAssetResult[] = [];
         for (const rawFile of files) {
           const uploadFile = normalizePastedFile(rawFile);
           const res = await hubApi.uploadAsset(projectId, uploadFile, docPath);
-          snippets.push(
-            buildAssetMarkdownSnippet(res.fileName, res.markdownPath, res.mimeType),
-          );
+          uploaded.push({
+            fileName: res.fileName,
+            markdownPath: res.markdownPath,
+            mimeType: res.mimeType,
+          });
         }
-        const joined = snippets.join('\n');
-        insertAtCursor(joined);
         setStatusAnnouncement(
           files.length === 1
             ? 'Attachment uploaded and inserted.'
             : `${files.length} attachments uploaded.`,
         );
+        return uploaded;
       } catch (err) {
         const msg =
           err instanceof ApiError || err instanceof Error
@@ -357,25 +275,52 @@ export function MarkdownEditor({
             : 'Failed to upload attachment.';
         setUploadError(msg);
         setStatusAnnouncement(`Upload failed: ${msg}`);
+        return [];
       } finally {
         setUploading(false);
       }
     },
-    [docPath, insertAtCursor, projectId, readOnly],
+    [docPath, projectId, readOnly],
   );
 
-  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+  const isRawTextMode = rawYamlMode || viewMode === 'raw';
+
+  const uploadAndInsertFromControl = useCallback(
+    async (files: File[]) => {
+      const uploaded = await uploadFiles(files);
+      if (uploaded.length === 0) {
+        return;
+      }
+      if (isRawTextMode) {
+        const joined = uploaded
+          .map((item) =>
+            buildAssetMarkdownSnippet(
+              item.fileName,
+              item.markdownPath,
+              item.mimeType,
+            ),
+          )
+          .join('\n');
+        insertAtTextareaCursor(joined);
+      } else {
+        blockCanvasRef.current?.insertUploadedAssets(uploaded);
+      }
+    },
+    [insertAtTextareaCursor, isRawTextMode, uploadFiles],
+  );
+
+  const handleTextareaPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     if (readOnly) {
       return;
     }
     const files = collectClipboardAssetFiles(e.clipboardData);
     if (files.length > 0) {
       e.preventDefault();
-      void uploadAndInsertFiles(files);
+      void uploadAndInsertFromControl(files);
     }
   };
 
-  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+  const handleTextareaDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (readOnly) {
       return;
     }
@@ -391,13 +336,13 @@ export function MarkdownEditor({
     }
   };
 
-  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+  const handleTextareaDragLeave = (e: DragEvent<HTMLDivElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
       setDragOver(false);
     }
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+  const handleTextareaDrop = (e: DragEvent<HTMLDivElement>) => {
     setDragOver(false);
     if (readOnly) {
       return;
@@ -405,7 +350,7 @@ export function MarkdownEditor({
     const files = collectClipboardAssetFiles(e.dataTransfer);
     if (files.length > 0) {
       e.preventDefault();
-      void uploadAndInsertFiles(files);
+      void uploadAndInsertFromControl(files);
     }
   };
 
@@ -420,7 +365,7 @@ export function MarkdownEditor({
 
     if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
-      insertAtCursor('  ');
+      insertAtTextareaCursor('  ');
     }
   };
 
@@ -436,7 +381,17 @@ export function MarkdownEditor({
     window.setTimeout(() => setDraftCopied(false), 2000);
   };
 
-  const effectiveViewMode: EditorViewMode = readOnly ? 'preview' : viewMode;
+  const handleCleanCheckboxToggle = useCallback(
+    (checkboxIndex: number, nextChecked: boolean): boolean => {
+      if (isDirty || checkboxesDisabled || !onToggleCheckbox) {
+        return false;
+      }
+      onToggleCheckbox(checkboxIndex, nextChecked);
+      return true;
+    },
+    [checkboxesDisabled, isDirty, onToggleCheckbox],
+  );
+
   const previewContent = rawYamlMode
     ? (splitFrontmatter(value)?.body ?? value)
     : value;
@@ -483,7 +438,8 @@ export function MarkdownEditor({
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3.5 py-2 text-xs text-[var(--warning-fg)]"
         >
           <span>
-            This file changed on disk while you have unsaved edits. Your draft is preserved.
+            This file changed on disk while you have unsaved edits. Your draft
+            is preserved.
           </span>
           {onReloadFromDisk ? (
             <button
@@ -528,132 +484,47 @@ export function MarkdownEditor({
           >
             <div
               role="group"
-              aria-label="View mode"
+              aria-label="Editor mode"
               className="flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
             >
               <button
                 type="button"
-                aria-pressed={viewMode === 'edit'}
-                onClick={() => handleSelectViewMode('edit')}
+                aria-pressed={!rawYamlMode && viewMode === 'block'}
+                onClick={() => handleSelectViewMode('block')}
                 className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium"
               >
-                <Pencil aria-hidden="true" className="h-3 w-3" />
-                Edit
+                <Blocks aria-hidden="true" className="h-3 w-3" />
+                Block
               </button>
               <button
                 type="button"
-                aria-pressed={viewMode === 'split'}
-                onClick={() => handleSelectViewMode('split')}
+                aria-pressed={!rawYamlMode && viewMode === 'raw'}
+                onClick={() => handleSelectViewMode('raw')}
                 className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium"
               >
-                <Columns2 aria-hidden="true" className="h-3 w-3" />
-                Split
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'preview'}
-                onClick={() => handleSelectViewMode('preview')}
-                className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium"
-              >
-                <Eye aria-hidden="true" className="h-3 w-3" />
-                Preview
+                <Code2 aria-hidden="true" className="h-3 w-3" />
+                Raw Markdown
               </button>
             </div>
 
-            {effectiveViewMode !== 'preview' ? (
-              <>
-                <span
-                  role="separator"
-                  aria-orientation="vertical"
-                  className="mx-1 h-4 border-l border-[var(--border-strong)]"
-                />
-                <div
-                  role="group"
-                  aria-label="Formatting"
-                  className="flex flex-wrap items-center gap-0.5"
-                >
-                  <button
-                    type="button"
-                    aria-label="Heading"
-                    title="Insert Heading (## )"
-                    onClick={() => insertAtCursor('\n## Heading\n', 4, 11)}
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Heading2 aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Bold"
-                    title="Bold"
-                    onClick={() => wrapSelection('**', '**', 'bold text')}
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Bold aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Italic"
-                    title="Italic"
-                    onClick={() => wrapSelection('*', '*', 'italic text')}
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Italic aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Inline code"
-                    title="Inline code"
-                    onClick={() => wrapSelection('`', '`', 'code')}
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Code aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Checklist item"
-                    title="Insert checklist item"
-                    onClick={() => insertAtCursor('\n- [ ] ')}
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <CheckSquare aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Insert link"
-                    title="Insert link"
-                    onClick={() => wrapSelection('[', '](https://)', 'link text')}
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Link aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Insert Mermaid diagram"
-                    title="Insert Mermaid diagram"
-                    onClick={() =>
-                      insertAtCursor(
-                        '\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n',
-                      )
-                    }
-                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Workflow aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Attach image or PDF"
-                    title="Upload image or PDF into assets/"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <ImagePlus aria-hidden="true" className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">
-                      {uploading ? 'Uploading…' : 'Attach'}
-                    </span>
-                  </button>
-                </div>
-              </>
-            ) : null}
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="mx-1 h-4 border-l border-[var(--border-strong)]"
+            />
+
+            <button
+              type="button"
+              aria-label="Attach image or PDF"
+              title="Upload image or PDF into assets/"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ImagePlus aria-hidden="true" className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {uploading ? 'Uploading…' : 'Attach'}
+              </span>
+            </button>
 
             {rawYamlSupported && onToggleRawYaml ? (
               <>
@@ -708,7 +579,7 @@ export function MarkdownEditor({
               const selected = Array.from(e.target.files ?? []);
               e.target.value = '';
               if (selected.length > 0) {
-                void uploadAndInsertFiles(selected);
+                void uploadAndInsertFromControl(selected);
               }
             }}
           />
@@ -719,66 +590,89 @@ export function MarkdownEditor({
         {statusAnnouncement}
       </p>
 
-      <div
-        className={
-          effectiveViewMode === 'split'
-            ? 'grid gap-3 lg:grid-cols-2'
-            : 'grid grid-cols-1'
-        }
-      >
-        {effectiveViewMode !== 'preview' ? (
-          <div
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={`relative flex flex-col rounded-xl border transition-colors ${
-              dragOver
-                ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30'
-                : 'border-[var(--border-subtle)]'
-            } bg-[var(--bg-canvas)]`}
-          >
-            <textarea
-              ref={textareaRef}
-              aria-label={ariaLabel}
-              value={value}
-              onChange={(e) => onChange(e.target.value)}
-              onPaste={handlePaste}
-              onKeyDown={handleTextareaKeyDown}
-              placeholder={placeholder}
-              spellCheck={false}
-              className={`${minHeightClass} w-full flex-1 resize-y rounded-xl bg-transparent p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] outline-none`}
+      {readOnly ? (
+        <div
+          id={previewId}
+          aria-label="Markdown preview"
+          className={`${minHeightClass} overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 sm:p-5`}
+        >
+          {previewContent.trim() ? (
+            <MarkdownView
+              projectId={projectId}
+              content={previewContent}
+              onNavigateRelative={onNavigateRelative}
+              checkboxesDisabled
             />
-            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
-              <span>
-                {uploading
-                  ? 'Uploading image to assets/…'
-                  : 'Paste or drag-and-drop images to attach'}
-              </span>
-              <span>Cmd/Ctrl+S to save</span>
-            </div>
+          ) : (
+            <p className="text-sm text-[var(--text-muted)]">
+              Nothing to preview yet.
+            </p>
+          )}
+        </div>
+      ) : isRawTextMode ? (
+        <div
+          id={previewId}
+          onDragOver={handleTextareaDragOver}
+          onDragLeave={handleTextareaDragLeave}
+          onDrop={handleTextareaDrop}
+          className={`relative flex flex-col rounded-xl border transition-colors ${
+            dragOver
+              ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30'
+              : 'border-[var(--border-subtle)]'
+          } bg-[var(--bg-canvas)]`}
+        >
+          <textarea
+            ref={textareaRef}
+            aria-label={ariaLabel}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onPaste={handleTextareaPaste}
+            onKeyDown={handleTextareaKeyDown}
+            placeholder={placeholder}
+            spellCheck={false}
+            className={`${minHeightClass} w-full flex-1 resize-y rounded-xl bg-transparent p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] outline-none`}
+          />
+          <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+            <span>
+              {uploading
+                ? 'Uploading attachment to assets/…'
+                : 'Paste or drag-and-drop images/PDFs to attach'}
+            </span>
+            <span>Cmd/Ctrl+S to save</span>
           </div>
-        ) : null}
-
-        {effectiveViewMode !== 'edit' ? (
-          <div
-            id={previewId}
-            aria-label="Markdown preview"
-            className={`${minHeightClass} overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 sm:p-5`}
+        </div>
+      ) : (
+        <div id={previewId}>
+          <Suspense
+            fallback={
+              <div
+                className={`${minHeightClass} rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-5 text-xs text-[var(--text-muted)]`}
+              >
+                Loading block editor…
+              </div>
+            }
           >
-            {previewContent.trim() ? (
-              <MarkdownView
-                projectId={projectId}
-                content={previewContent}
-                onNavigateRelative={onNavigateRelative}
-              />
-            ) : (
-              <p className="text-sm text-[var(--text-muted)]">
-                Nothing to preview yet.
-              </p>
-            )}
-          </div>
-        ) : null}
-      </div>
+            <LazyBlockEditorCanvas
+              ref={blockCanvasRef}
+              projectId={projectId}
+              value={value}
+              onChange={onChange}
+              onSave={onSave}
+              saving={saving}
+              readOnly={readOnly}
+              placeholder={placeholder}
+              ariaLabel={ariaLabel}
+              minHeightClass={minHeightClass}
+              onNavigateRelative={onNavigateRelative}
+              onCleanCheckboxToggle={handleCleanCheckboxToggle}
+              checkboxesDisabled={checkboxesDisabled}
+              onUploadFiles={uploadFiles}
+              onRequestAttachFile={() => fileInputRef.current?.click()}
+              uploading={uploading}
+            />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }

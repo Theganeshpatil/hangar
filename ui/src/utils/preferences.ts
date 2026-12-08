@@ -16,7 +16,7 @@ function isBoardGroupBy(value: string): value is BoardGroupBy {
 }
 
 function isEditorViewMode(value: string): value is EditorViewMode {
-  return value === 'edit' || value === 'split' || value === 'preview';
+  return value === 'block' || value === 'raw';
 }
 
 function readPreference<T extends string>(

@@ -21,7 +21,6 @@ import { parseDocument, stringify } from 'yaml';
 import { ApiError, hubApi } from '../api/client';
 import type {
   AdrStatus,
-  EditorViewMode,
   IndexedAdr,
   IndexedGeneralDoc,
 } from '../types/hub';
@@ -166,8 +165,6 @@ export function DocsTab({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [defaultViewMode, setDefaultViewMode] =
-    useState<EditorViewMode>('preview');
 
   const [baselineRaw, setBaselineRaw] = useState('');
   const [baselineHash, setBaselineHash] = useState('');
@@ -232,7 +229,6 @@ export function DocsTab({
     }
     lastHandledFocusKeyRef.current = focusKey;
     setPendingSelectPath(null);
-    setDefaultViewMode('preview');
     setSelectedPath(focusedDocPath);
     const segments = focusedDocPath.split('/');
     if (segments.length > 1) {
@@ -509,7 +505,6 @@ export function DocsTab({
       return;
     }
     setPendingSelectPath(null);
-    setDefaultViewMode('preview');
     setSelectedPath(nextPath);
   };
 
@@ -517,7 +512,6 @@ export function DocsTab({
     const target = pendingSelectPath;
     setPendingSelectPath(null);
     if (target) {
-      setDefaultViewMode('preview');
       setSelectedPath(target);
     }
   };
@@ -823,7 +817,7 @@ export function DocsTab({
                   onSave={handleSave}
                   saving={saving}
                   isDirty={isDirty}
-                  defaultViewMode={defaultViewMode}
+                  defaultViewMode="block"
                   rawYamlSupported={isAdrSelected}
                   rawYamlMode={rawYamlMode}
                   onToggleRawYaml={isAdrSelected ? handleToggleRawYaml : undefined}
@@ -852,7 +846,6 @@ export function DocsTab({
         onCreated={async (newPath) => {
           await onDocSaved();
           toast.success(`Created ${newPath}`);
-          setDefaultViewMode('split');
           setSelectedPath(newPath);
         }}
       />

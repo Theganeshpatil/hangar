@@ -138,6 +138,47 @@ dialog.hangar-dialog[data-size="palette"] {
   max-block-size: min(76vh, 640px);
 }
 
+dialog.hangar-dialog[data-variant="drawer"] {
+  max-inline-size: min(96vw, 680px);
+  max-block-size: min(92vh, 900px);
+}
+
+@media (min-width: 1024px) {
+  dialog.hangar-dialog[data-variant="drawer"] {
+    margin-block: 0;
+    margin-inline-start: auto;
+    margin-inline-end: 0;
+    inline-size: min(92vw, 680px);
+    max-inline-size: min(92vw, 680px);
+    block-size: 100vh;
+    block-size: 100dvh;
+    max-block-size: 100vh;
+    max-block-size: 100dvh;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+    border-inline-end: 0;
+    border-block: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.hangar-dialog[data-variant="drawer"] {
+      transition-property: opacity, transform, display, overlay;
+      transition-duration: 200ms;
+      transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+      transition-behavior: allow-discrete;
+    }
+
+    dialog.hangar-dialog[data-variant="drawer"][open] {
+      opacity: 1;
+      transform: translateX(0);
+
+      @starting-style {
+        opacity: 0;
+        transform: translateX(28px);
+      }
+    }
+  }
+}
+
 .hangar-search-mark {
   background-color: var(--accent-soft);
   color: var(--accent);
@@ -414,8 +455,16 @@ dialog.hangar-dialog::backdrop {
 }
 
 .hangar-prose input[type="checkbox"] {
+  inline-size: 1.05em;
+  block-size: 1.05em;
   margin-right: 0.45rem;
   vertical-align: middle;
+  cursor: pointer;
+}
+
+.hangar-prose input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .hangar-prose a {
@@ -548,6 +597,87 @@ dialog.hangar-dialog::backdrop {
 .hangar-mermaid svg {
   max-width: 100%;
   height: auto;
+}
+
+/* Notion-style TipTap block editor */
+.hangar-block-prose .ProseMirror {
+  outline: none;
+}
+
+.hangar-block-prose p.is-editor-empty:first-child::before,
+.hangar-block-prose p.is-empty::before,
+.hangar-block-prose h1.is-empty::before,
+.hangar-block-prose h2.is-empty::before,
+.hangar-block-prose h3.is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+}
+
+.hangar-block-prose ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.25rem;
+}
+
+.hangar-block-prose ul[data-type="taskList"] li[data-type="taskItem"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+}
+
+.hangar-block-prose ul[data-type="taskList"] li[data-type="taskItem"] > label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.22rem;
+  user-select: none;
+}
+
+.hangar-block-prose ul[data-type="taskList"] li[data-type="taskItem"] > label input[type="checkbox"] {
+  margin-right: 0;
+}
+
+.hangar-block-prose ul[data-type="taskList"] li[data-type="taskItem"] > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hangar-block-prose ul[data-type="taskList"] li[data-type="taskItem"] > div > p {
+  margin: 0;
+}
+
+.hangar-block-prose ul[data-type="taskList"] li[data-type="taskItem"][data-checked="true"] > div > p {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.hangar-block-prose td.selectedCell,
+.hangar-block-prose th.selectedCell {
+  background-color: var(--accent-soft);
+}
+
+.hangar-block-prose .ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.hangar-drag-handle {
+  z-index: 30;
+}
+
+.ProseMirror-dropcursor {
+  border-top: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .hangar-toolbar button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* Standardized semantic badges */

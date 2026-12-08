@@ -91,6 +91,13 @@ export interface IndexedTask {
   body: string;
 }
 
+export interface TaskRefSummary {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  archived: boolean;
+}
+
 export interface ProjectFrontmatter {
   id: string;
   name: string;
@@ -206,7 +213,7 @@ export type WorkspaceTab =
   | 'archive'
   | 'progress';
 
-export type EditorViewMode = 'split' | 'edit' | 'preview';
+export type EditorViewMode = 'block' | 'raw';
 
 export interface HandoffProjectContext {
   mode: StorageMode;

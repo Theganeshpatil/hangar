@@ -3,6 +3,7 @@ import { ChevronDown, Columns3, Layers } from 'lucide-react';
 import type {
   HandoffProjectContext,
   IndexedTask,
+  TaskRefSummary,
   TaskStatus,
 } from '../types/hub';
 import {
@@ -29,6 +30,8 @@ interface KanbanBoardProps {
   busyTaskIds: ReadonlySet<string>;
   onUnlockTask: (taskId: string) => void;
   onOpenDetail: (task: IndexedTask) => void;
+  onOpenTaskById?: (taskId: string) => void;
+  resolveTaskRef?: (taskId: string) => TaskRefSummary | null;
   onMoveStatus: (task: IndexedTask, targetStatus: TaskStatus) => Promise<void>;
   onMoveTask: (
     task: IndexedTask,
@@ -79,6 +82,8 @@ export function KanbanBoard({
   busyTaskIds,
   onUnlockTask,
   onOpenDetail,
+  onOpenTaskById,
+  resolveTaskRef,
   onMoveStatus,
   onMoveTask,
   onRequestArchive,
@@ -280,6 +285,8 @@ export function KanbanBoard({
                       isBusy={busyTaskIds.has(task.id)}
                       onUnlock={onUnlockTask}
                       onOpenDetail={onOpenDetail}
+                      onOpenTaskById={onOpenTaskById}
+                      resolveTaskRef={resolveTaskRef}
                       onMoveStatus={onMoveStatus}
                       onRequestArchive={onRequestArchive}
                       onDragStartTask={handleDragStart}

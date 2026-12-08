@@ -1,6 +1,14 @@
-import { isValidElement, type ReactNode } from 'react';
-import Markdown from 'react-markdown';
+import {
+  createContext,
+  isValidElement,
+  useContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from 'react';
+import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { extractChecklistLabels } from '../utils/markdownChecklists';
+import { isExternalOrRootHref, rewriteAssetSrc } from '../utils/markdownAssets';
 import { sanitizeMarkdownUrl } from '../utils/sanitize';
 import { MermaidDiagram } from './MermaidDiagram';
 
@@ -9,7 +17,50 @@ interface MarkdownViewProps {
   content: string;
   className?: string;
   onNavigateRelative?: (href: string) => boolean;
+  onToggleCheckbox?: (checkboxIndex: number, nextChecked: boolean) => void;
+  checkboxesDisabled?: boolean;
 }
+
+interface MarkdownViewContextValue {
+  projectId: string;
+  onNavigateRelative?: (href: string) => boolean;
+  onToggleCheckbox?: (checkboxIndex: number, nextChecked: boolean) => void;
+  checkboxesDisabled: boolean;
+  checklistLabels: string[];
+}
+
+const MarkdownViewContext = createContext<MarkdownViewContextValue | null>(null);
+
+interface HastNode {
+  type?: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function rehypeIndexCheckboxes() {
+  return (tree: HastNode) => {
+    let checkboxIndex = 0;
+    const walk = (node: HastNode) => {
+      if (
+        node.type === 'element' &&
+        node.tagName === 'input' &&
+        node.properties?.type === 'checkbox'
+      ) {
+        node.properties['data-checkbox-index'] = String(checkboxIndex++);
+      }
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          walk(child);
+        }
+      }
+    };
+    walk(tree);
+  };
+}
+
+const REMARK_PLUGINS = [remarkGfm];
+const REHYPE_PLUGINS = [rehypeIndexCheckboxes];
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 
@@ -92,28 +143,6 @@ export function stripMarkdownHtmlComments(markdown: string): string {
   return out.join('\n');
 }
 
-function isExternalOrRootHref(href: string): boolean {
-  return (
-    /^(?:https?:|mailto:|tel:)/i.test(href) ||
-    href.startsWith('#') ||
-    href.startsWith('/')
-  );
-}
-
-function rewriteAssetSrc(projectId: string, src?: string): string | undefined {
-  if (!src) {
-    return src;
-  }
-  if (/^(?:https?:|data:|\/)/i.test(src)) {
-    return src;
-  }
-  const match = /^(?:\.\/|\.\.\/)*assets\/([^/?#]+)$/.exec(src.trim());
-  if (match?.[1]) {
-    return `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(match[1])}`;
-  }
-  return src;
-}
-
 function extractCodeText(children: ReactNode): string {
   if (typeof children === 'string') {
     return children;
@@ -124,76 +153,157 @@ function extractCodeText(children: ReactNode): string {
   return '';
 }
 
+function MarkdownCheckboxInput({
+  type,
+  checked,
+  disabled,
+  onChange: _onChange,
+  'data-checkbox-index': rawCheckboxIndex,
+  ...props
+}: ComponentPropsWithoutRef<'input'> & { 'data-checkbox-index'?: string }) {
+  const ctx = useContext(MarkdownViewContext);
+  if (type !== 'checkbox') {
+    return (
+      <input
+        {...props}
+        type={type}
+        checked={checked}
+        disabled={disabled}
+      />
+    );
+  }
+  const parsedIdx =
+    rawCheckboxIndex !== undefined
+      ? Number.parseInt(rawCheckboxIndex, 10)
+      : Number.NaN;
+  const index = Number.isInteger(parsedIdx) && parsedIdx >= 0 ? parsedIdx : 0;
+  const interactive = Boolean(ctx?.onToggleCheckbox) && !ctx?.checkboxesDisabled;
+  const label = ctx?.checklistLabels[index] || `Checklist item ${index + 1}`;
+  return (
+    <input
+      {...props}
+      type="checkbox"
+      checked={Boolean(checked)}
+      disabled={!interactive}
+      aria-label={label}
+      onChange={
+        interactive
+          ? (e) => ctx?.onToggleCheckbox?.(index, e.target.checked)
+          : undefined
+      }
+    />
+  );
+}
+
+function MarkdownPre({
+  children,
+  ...props
+}: ComponentPropsWithoutRef<'pre'>) {
+  if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+    const cls = children.props.className ?? '';
+    if (/\blanguage-mermaid\b/.test(cls)) {
+      const code = extractCodeText(children.props.children).replace(/\n$/, '');
+      return <MermaidDiagram code={code} />;
+    }
+  }
+  return <pre {...props}>{children}</pre>;
+}
+
+function MarkdownImage({
+  src,
+  alt,
+  ...props
+}: ComponentPropsWithoutRef<'img'>) {
+  const ctx = useContext(MarkdownViewContext);
+  const resolvedSrc = rewriteAssetSrc(ctx?.projectId ?? '', src);
+  if (!resolvedSrc) {
+    return null;
+  }
+  return (
+    <img
+      {...props}
+      src={resolvedSrc}
+      alt={alt ?? ''}
+      loading="lazy"
+    />
+  );
+}
+
+function MarkdownAnchor({
+  href,
+  children,
+  onClick,
+  ...props
+}: ComponentPropsWithoutRef<'a'>) {
+  const ctx = useContext(MarkdownViewContext);
+  if (!href) {
+    return <span>{children}</span>;
+  }
+  const isExternal = /^https?:\/\//i.test(href);
+  const isRelative = !isExternalOrRootHref(href);
+  return (
+    <a
+      {...props}
+      href={href}
+      target={isExternal ? '_blank' : undefined}
+      rel={isExternal ? 'noreferrer noopener' : undefined}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented) {
+          return;
+        }
+        if (
+          isRelative &&
+          ctx?.onNavigateRelative &&
+          ctx.onNavigateRelative(href)
+        ) {
+          e.preventDefault();
+        }
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+const MARKDOWN_COMPONENTS: Components = {
+  input: MarkdownCheckboxInput,
+  pre: MarkdownPre,
+  img: MarkdownImage,
+  a: MarkdownAnchor,
+};
+
 export function MarkdownView({
   projectId,
   content,
   className = '',
   onNavigateRelative,
+  onToggleCheckbox,
+  checkboxesDisabled = false,
 }: MarkdownViewProps) {
   const renderedContent = stripMarkdownHtmlComments(content);
+  const checklistLabels = extractChecklistLabels(renderedContent);
+
   return (
     <div className={`hangar-prose ${className}`}>
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        urlTransform={sanitizeMarkdownUrl}
-        components={{
-          pre: ({ children, ...props }) => {
-            if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
-              const cls = children.props.className ?? '';
-              if (/\blanguage-mermaid\b/.test(cls)) {
-                const code = extractCodeText(children.props.children).replace(
-                  /\n$/,
-                  '',
-                );
-                return <MermaidDiagram code={code} />;
-              }
-            }
-            return <pre {...props}>{children}</pre>;
-          },
-          img: ({ src, alt, ...props }) => {
-            const resolvedSrc = rewriteAssetSrc(projectId, src);
-            if (!resolvedSrc) {
-              return null;
-            }
-            return (
-              <img
-                {...props}
-                src={resolvedSrc}
-                alt={alt ?? ''}
-                loading="lazy"
-              />
-            );
-          },
-          a: ({ href, children, onClick, ...props }) => {
-            if (!href) {
-              return <span>{children}</span>;
-            }
-            const isExternal = /^https?:\/\//i.test(href);
-            const isRelative = !isExternalOrRootHref(href);
-            return (
-              <a
-                {...props}
-                href={href}
-                target={isExternal ? '_blank' : undefined}
-                rel={isExternal ? 'noreferrer noopener' : undefined}
-                onClick={(e) => {
-                  onClick?.(e);
-                  if (e.defaultPrevented) {
-                    return;
-                  }
-                  if (isRelative && onNavigateRelative && onNavigateRelative(href)) {
-                    e.preventDefault();
-                  }
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
+      <MarkdownViewContext.Provider
+        value={{
+          projectId,
+          onNavigateRelative,
+          onToggleCheckbox,
+          checkboxesDisabled,
+          checklistLabels,
         }}
       >
-        {renderedContent}
-      </Markdown>
+        <Markdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
+          urlTransform={sanitizeMarkdownUrl}
+          components={MARKDOWN_COMPONENTS}
+        >
+          {renderedContent}
+        </Markdown>
+      </MarkdownViewContext.Provider>
     </div>
   );
 }

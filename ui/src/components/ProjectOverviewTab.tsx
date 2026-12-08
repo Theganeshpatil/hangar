@@ -565,7 +565,7 @@ export function ProjectOverviewTab({
                 onSave={handleSaveProjectDoc}
                 saving={saving}
                 isDirty={isDirty}
-                defaultViewMode="split"
+                defaultViewMode="block"
                 rawYamlSupported
                 rawYamlMode={rawYamlMode}
                 onToggleRawYaml={handleToggleRawYaml}

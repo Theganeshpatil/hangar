@@ -18,6 +18,7 @@ import type {
   IndexedTask,
   Priority,
   ProjectIndex,
+  TaskRefSummary,
   TaskStatus,
   WorkspaceFocusTarget,
   WorkspaceTab,
@@ -443,6 +444,31 @@ export function ProjectWorkspace({
     }
   };
 
+  const resolveTaskRef = (taskId: string): TaskRefSummary | null => {
+    if (!project) {
+      return null;
+    }
+    const active = project.tasks.find((t) => t.id === taskId);
+    if (active) {
+      return {
+        id: active.id,
+        title: active.data.title,
+        status: active.data.status,
+        archived: false,
+      };
+    }
+    const archived = project.archivedTasks.find((t) => t.id === taskId);
+    if (archived) {
+      return {
+        id: archived.id,
+        title: archived.data.title,
+        status: archived.data.status,
+        archived: true,
+      };
+    }
+    return null;
+  };
+
   const handleOpenTaskById = (taskId: string) => {
     if (!project) {
       return;
@@ -452,6 +478,7 @@ export function ProjectWorkspace({
       return;
     }
     if (project.archivedTasks.some((t) => t.id === taskId)) {
+      setSelectedTaskId(null);
       localFocusSeqRef.current += 1;
       setLocalArchiveFocus({
         taskId,
@@ -459,7 +486,9 @@ export function ProjectWorkspace({
         afterSearchToken: currentSearchToken,
       });
       onChangeTab('archive');
+      return;
     }
+    toast.info(`Task ${taskId} not found in active or archived tasks.`);
   };
 
   const handleNavigateRelativeLink = (rawHref: string): boolean => {
@@ -765,6 +794,8 @@ export function ProjectWorkspace({
             busyTaskIds={busyTaskIds}
             onUnlockTask={handleUnlockTask}
             onOpenDetail={(task) => setSelectedTaskId(task.id)}
+            onOpenTaskById={handleOpenTaskById}
+            resolveTaskRef={resolveTaskRef}
             onMoveStatus={(task, status) =>
               handlePatchTask(task, { status })
             }
@@ -818,6 +849,8 @@ export function ProjectWorkspace({
             focusKey={activeArchiveFocus?.key}
             onRequestUnarchive={(task) => setUnarchiveTarget(task)}
             onNavigateRelative={handleNavigateRelativeLink}
+            onOpenTaskById={handleOpenTaskById}
+            resolveTaskRef={resolveTaskRef}
           />
         ) : (
           <ProgressTab
@@ -845,6 +878,8 @@ export function ProjectWorkspace({
         onRequestArchive={(task) => setArchiveTarget(task)}
         onRequestUnarchive={(task) => setUnarchiveTarget(task)}
         onReloadProject={onReloadProject}
+        onOpenTaskById={handleOpenTaskById}
+        resolveTaskRef={resolveTaskRef}
         onNavigateRelative={(href) => {
           const handled = handleNavigateRelativeLink(href);
           if (handled) {

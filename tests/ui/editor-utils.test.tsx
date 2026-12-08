@@ -12,6 +12,10 @@ import {
 } from '../../ui/src/utils/handoff';
 import { sanitizeMarkdownUrl } from '../../ui/src/utils/sanitize';
 import { stripMarkdownHtmlComments } from '../../ui/src/components/MarkdownView';
+import {
+  extractChecklistLabels,
+  toggleMarkdownCheckbox,
+} from '../../ui/src/utils/markdownChecklists';
 
 describe('UI frontmatter utilities', () => {
   it('preserves YAML comments, unknown keys, and CRLF line endings when patching', () => {
@@ -206,5 +210,69 @@ describe('UI Markdown HTML comment stripping', () => {
     expect(stripped).not.toContain('Filled when task is completed');
     expect(stripped).not.toContain('multi-line');
     expect(stripped).toContain('<!-- keep me inside code fence -->');
+  });
+});
+
+describe('UI Markdown checklist toggling utility', () => {
+  it('toggles 0-based checkboxes across bullet, ordered, nested, and blockquote items while preserving frontmatter and fenced blocks', () => {
+    const raw =
+      '---\r\n' +
+      '# Preserved YAML comment\r\n' +
+      'id: T-012\r\n' +
+      'title: Checklist test\r\n' +
+      '---\r\n' +
+      '\r\n' +
+      '```md\r\n' +
+      '- [ ] Ignored inside backtick fence\r\n' +
+      '```\r\n' +
+      '\r\n' +
+      '~~~\r\n' +
+      '- [x] Ignored inside tilde fence\r\n' +
+      '~~~\r\n' +
+      '\r\n' +
+      '<!-- - [ ] Ignored single-line comment -->\r\n' +
+      '<!--\r\n' +
+      '- [ ] Ignored multi-line comment\r\n' +
+      '-->\r\n' +
+      '\r\n' +
+      '- [ ] First `item` with **bold** and [link](https://example.com)\r\n' +
+      '  * [X] Nested checked item\r\n' +
+      '1. [ ] Ordered item\r\n' +
+      '> - [ ] Blockquote item\r\n' +
+      '- [ ] \r\n';
+
+    expect(extractChecklistLabels(raw)).toEqual([
+      'First item with bold and link',
+      'Nested checked item',
+      'Ordered item',
+      'Blockquote item',
+    ]);
+
+    const first = toggleMarkdownCheckbox(raw, 0, true);
+    expect(first.changed).toBe(true);
+    expect(first.nextChecked).toBe(true);
+    expect(first.content).toContain('# Preserved YAML comment\r\n');
+    expect(first.content).toContain('- [ ] Ignored inside backtick fence\r\n');
+    expect(first.content).toContain('- [x] Ignored inside tilde fence\r\n');
+    expect(first.content).toContain('<!-- - [ ] Ignored single-line comment -->\r\n');
+    expect(first.content).toContain('- [x] First `item` with **bold** and [link](https://example.com)\r\n');
+
+    const second = toggleMarkdownCheckbox(first.content, 1, false);
+    expect(second.changed).toBe(true);
+    expect(second.nextChecked).toBe(false);
+    expect(second.content).toContain('  * [ ] Nested checked item\r\n');
+
+    const fourth = toggleMarkdownCheckbox(second.content, 3);
+    expect(fourth.changed).toBe(true);
+    expect(fourth.nextChecked).toBe(true);
+    expect(fourth.content).toContain('> - [x] Blockquote item\r\n');
+
+    const outOfRange = toggleMarkdownCheckbox(fourth.content, 4);
+    expect(outOfRange.changed).toBe(false);
+    expect(outOfRange.content).toBe(fourth.content);
+
+    const negative = toggleMarkdownCheckbox(fourth.content, -1);
+    expect(negative.changed).toBe(false);
+    expect(negative.content).toBe(fourth.content);
   });
 });

@@ -252,6 +252,35 @@ describe('Hangar Web UI', () => {
         removeEventListener: vi.fn(),
       })),
     });
+
+    if (typeof Range !== 'undefined') {
+      Range.prototype.getClientRects = () =>
+        ({
+          length: 0,
+          item: () => null,
+          [Symbol.iterator]: function* () {},
+        }) as unknown as DOMRectList;
+      Range.prototype.getBoundingClientRect = () =>
+        new DOMRect(0, 0, 100, 20);
+    }
+    if (typeof Element !== 'undefined') {
+      Element.prototype.getClientRects = () =>
+        ({
+          length: 0,
+          item: () => null,
+          [Symbol.iterator]: function* () {},
+        }) as unknown as DOMRectList;
+    }
+    if (typeof document !== 'undefined' && !document.elementFromPoint) {
+      document.elementFromPoint = () => null;
+    }
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+      globalThis.ResizeObserver = class ResizeObserver {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    }
   });
 
   afterEach(() => {
@@ -710,21 +739,25 @@ describe('Hangar Web UI', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
 
-    // Open T-001 (editable)
+    // Open T-001 (editable) -> opens directly in slide-over Notion block editor, Expand widens to modal
     fireEvent.click(await screen.findByText('First Backlog Task'));
-    const editor = await screen.findByLabelText('Markdown editor for T-001');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Expand to full-width editor' }),
+    );
+    const editor = await screen.findByRole('textbox', {
+      name: 'Markdown editor for T-001',
+    });
     await waitFor(() => {
-      expect((editor as HTMLTextAreaElement).value).toContain(
-        'First task details.',
-      );
+      expect(editor.textContent).toContain('First task details.');
     });
 
-    // Paste a PNG image into the task editor -> uploads to assets/, inserts ../assets/... and renders <img>
+    // Paste a PNG image into the task block editor -> uploads to assets/, renders <img> with rewritten URL, and saves ../assets/...
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'image.png', {
       type: 'image/png',
     });
     fireEvent.paste(editor, {
       clipboardData: {
+        getData: () => '',
         items: [
           {
             kind: 'file',
@@ -737,16 +770,12 @@ describe('Hangar Web UI', () => {
     });
 
     await waitFor(() => {
-      expect((editor as HTMLTextAreaElement).value).toContain(
-        '../assets/20261208-pasted-abc123.png',
+      const pastedImg = within(editor).getByRole('img');
+      expect(pastedImg).toHaveAttribute(
+        'src',
+        '/api/projects/hangar/assets/20261208-pasted-abc123.png',
       );
     });
-    const previewPane = screen.getByLabelText('Markdown preview');
-    const previewImg = within(previewPane).getByRole('img');
-    expect(previewImg).toHaveAttribute(
-      'src',
-      '/api/projects/hangar/assets/20261208-pasted-abc123.png',
-    );
 
     // Save T-001 -> preserves YAML frontmatter comment + pasted image link
     fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
@@ -772,9 +801,16 @@ describe('Hangar Web UI', () => {
       screen.queryByLabelText('Markdown editor for T-002'),
     ).not.toBeInTheDocument();
 
-    // Unlock T-002 -> reveals split editor
+    // Unlock T-002, expand, and switch to Raw Markdown -> test 409 Conflict & reload
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: /^Unlock$/i }));
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: 'Expand to full-width editor',
+      }),
+    );
+    await screen.findByRole('textbox', { name: 'Markdown editor for T-002' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Raw Markdown$/i }));
     const t002Editor = await screen.findByLabelText(
       'Markdown editor for T-002',
     );
@@ -961,6 +997,10 @@ describe('Hangar Web UI', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: /Edit project\.md/i }),
     );
+    await screen.findByRole('textbox', {
+      name: 'Markdown editor for project.md',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Raw Markdown$/i }));
     const projectEditor = await screen.findByLabelText(
       'Markdown editor for project.md',
     );
@@ -976,12 +1016,15 @@ describe('Hangar Web UI', () => {
     expect(projPut.content).toContain('id: hangar');
     expect(projPut.content).toContain('Updated project overview.');
 
+    // Reset mode back to Block before checking Docs tab Mermaid & URL sanitization
+    fireEvent.click(screen.getByRole('button', { name: /^Block$/i }));
+
     // Docs tab: verifies Mermaid + URL sanitization on architecture.md
     fireEvent.click(screen.getByRole('tab', { name: /Docs/i }));
     expect(await screen.findByTestId('mermaid-svg')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Bad Link' })).not.toBeInTheDocument();
 
-    // Edit ADR-001 inside Docs tab
+    // Edit ADR-001 inside Docs tab (opens directly in Block editor)
     fireEvent.click(
       screen.getByRole('button', { name: /ADR-001/i }),
     );
@@ -990,7 +1033,10 @@ describe('Hangar Web UI', () => {
         'Filesystem as Database',
       );
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Split$/i }));
+    await screen.findByRole('textbox', {
+      name: 'Markdown editor for decisions/ADR-001-filesystem-as-db.md',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Raw Markdown$/i }));
     const adrEditor = await screen.findByLabelText(
       'Markdown editor for decisions/ADR-001-filesystem-as-db.md',
     );
@@ -1585,12 +1631,13 @@ describe('Hangar Web UI', () => {
       await screen.findByRole('heading', { name: 'Newer Top Task' }),
     ).toBeInTheDocument();
 
-    // TaskDetailDrawer: Raw YAML from Preview opens editor without dirtying form
+    // TaskDetailDrawer: Raw YAML from Block mode opens without dirtying form and keeps HTML comments hidden in Block mode
     fireEvent.click(screen.getByRole('tab', { name: /^Board\b/i }));
     fireEvent.click(await screen.findByText('First Backlog Task'));
-    await screen.findByLabelText('Markdown editor for T-001');
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Preview$/i }));
+    await within(dialog).findByRole('textbox', {
+      name: 'Markdown editor for T-001',
+    });
     expect(
       within(dialog).queryByText('hidden comment'),
     ).not.toBeInTheDocument();
@@ -1873,7 +1920,7 @@ describe('Hangar Web UI', () => {
     // 3. Docs tab -> edit and save document
     fireEvent.click(screen.getByRole('tab', { name: /Docs/i }));
     await screen.findByText('Original doc.');
-    fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Raw Markdown$/i }));
     fireEvent.change(
       screen.getByLabelText('Markdown editor for architecture.md'),
       { target: { value: '# Architecture\n\nUpdated via toast test.' } },
@@ -2109,12 +2156,15 @@ describe('Hangar Web UI', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open Board' }));
     fireEvent.click(await screen.findByText('First Backlog Task'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Expand to full-width editor' }),
+    );
 
-    const editor = await screen.findByLabelText('Markdown editor for T-001');
+    const editor = await screen.findByRole('textbox', {
+      name: 'Markdown editor for T-001',
+    });
     await waitFor(() => {
-      expect((editor as HTMLTextAreaElement).value).toContain(
-        'First task details.',
-      );
+      expect(editor.textContent).toContain('First task details.');
     });
 
     const dialog = screen.getByRole('dialog') as HTMLDialogElement;
@@ -2214,9 +2264,14 @@ describe('Hangar Web UI', () => {
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Re-open, dirty again, and confirm Discard Changes closes dialog
+    // Re-open, expand, dirty again, and confirm Discard Changes closes dialog
     fireEvent.click(await screen.findByText('Edited Task Title'));
     const reopenedDialog = screen.getByRole('dialog');
+    fireEvent.click(
+      await within(reopenedDialog).findByRole('button', {
+        name: 'Expand to full-width editor',
+      }),
+    );
     const reopenedTitle = within(reopenedDialog).getByLabelText(
       'Edit task title',
     );
@@ -2355,7 +2410,7 @@ describe('Hangar Web UI', () => {
     // Switch to Docs tab -> edit architecture.md and guard switching to ADR-001
     fireEvent.click(screen.getByRole('tab', { name: /^Docs/i }));
     await screen.findByText(/System architecture\./i);
-    fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Raw Markdown$/i }));
     const archEditor = await screen.findByLabelText(
       'Markdown editor for architecture.md',
     );
@@ -2927,19 +2982,26 @@ describe('Hangar Web UI', () => {
     );
     expect(localStorage.getItem('hangar.ui.boardGroupBy')).toBe('milestone');
 
-    // Open editable T-001 and select Edit mode
+    // Open editable T-001 and select Raw Markdown mode
     fireEvent.click(screen.getByText('First Backlog Task'));
-    await screen.findByLabelText('Markdown editor for T-001');
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Edit$/i }));
-    expect(localStorage.getItem('hangar.ui.editorViewMode')).toBe('edit');
+    await within(dialog).findByRole('textbox', {
+      name: 'Markdown editor for T-001',
+    });
     expect(
-      within(dialog).queryByLabelText('Markdown preview'),
+      within(dialog).getByRole('button', { name: /^Block$/i }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /^Raw Markdown$/i }),
+    );
+    expect(localStorage.getItem('hangar.ui.editorViewMode')).toBe('raw');
+    expect(
+      within(dialog).queryByTestId('block-editor-content'),
     ).not.toBeInTheDocument();
 
     boardView.unmount();
 
-    // Remount on project board: Milestone grouping & Edit mode are restored
+    // Remount on project board: Milestone grouping & Raw Markdown mode are restored
     render(<App />);
     expect(await screen.findByText('First Backlog Task')).toBeInTheDocument();
     expect(
@@ -2953,16 +3015,16 @@ describe('Hangar Web UI', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('First Backlog Task'));
-    await screen.findByLabelText('Markdown editor for T-001');
     const reopenedDialog = screen.getByRole('dialog');
+    await within(reopenedDialog).findByLabelText('Markdown editor for T-001');
     expect(
-      within(reopenedDialog).getByRole('button', { name: /^Edit$/i }),
+      within(reopenedDialog).getByRole('button', { name: /^Raw Markdown$/i }),
     ).toHaveAttribute('aria-pressed', 'true');
     expect(
-      within(reopenedDialog).queryByLabelText('Markdown preview'),
+      within(reopenedDialog).queryByTestId('block-editor-content'),
     ).not.toBeInTheDocument();
 
-    // Read-only soft-locked task stays in preview despite stored 'edit' preference
+    // Read-only soft-locked task stays in preview despite stored 'raw' preference
     fireEvent.click(
       within(reopenedDialog).getByRole('button', { name: 'Close dialog' }),
     );
@@ -2991,6 +3053,406 @@ describe('Hangar Web UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Table' }));
     expect(
       screen.getByRole('region', { name: 'Registered projects table' }),
+    ).toBeInTheDocument();
+  });
+
+  it('supports interactive preview checklists in slide-over inspector with clean auto-save, dirty draft mode, 409 conflict reload, and read-only disabling', async () => {
+    const t001Raw =
+      '---\n' +
+      '# Keep YAML comment\n' +
+      'id: T-001\n' +
+      'title: First Backlog Task\n' +
+      'status: not_started\n' +
+      'priority: high\n' +
+      'milestone: "M1: Core"\n' +
+      'tags: [core]\n' +
+      'created: 2026-12-08\n' +
+      'updated: 2026-12-08\n' +
+      '---\n' +
+      '\n## Acceptance Criteria\n\n' +
+      '```md\n- [ ] Fenced checkbox untouched\n```\n\n' +
+      '- [ ] First criterion\n' +
+      '- [ ] Second criterion\n';
+
+    const t002Raw =
+      '---\nid: T-002\ntitle: Agent Working Task\nstatus: in_progress\npriority: medium\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\n- [ ] Locked criterion\n';
+    const t003Raw =
+      '---\nid: T-003\ntitle: Ready To Archive\nstatus: done\npriority: low\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\n- [x] Done criterion\n';
+
+    let t001Title = 'First Backlog Task';
+    let t001Body =
+      '\n## Acceptance Criteria\n\n```md\n- [ ] Fenced checkbox untouched\n```\n\n- [ ] First criterion\n- [ ] Second criterion\n';
+    let t001Hash = 'hash-t001';
+    let conflictNextPut = false;
+
+    const docStore = new Map<string, { content: string; contentHash: string }>([
+      ['tasks/T-001-first-task.md', { content: t001Raw, contentHash: t001Hash }],
+      ['tasks/T-002-active-agent-task.md', { content: t002Raw, contentHash: 'hash-t002' }],
+      ['tasks/T-003-completed-task.md', { content: t003Raw, contentHash: 'hash-t003' }],
+    ]);
+    const savedPuts: Array<{ relPath: string; content: string; expectedHash?: string }> = [];
+
+    const buildProject = () =>
+      makeSampleProjectIndex({
+        tasks: [
+          {
+            ...makeSampleProjectIndex().tasks[0]!,
+            contentHash: t001Hash,
+            data: {
+              ...makeSampleProjectIndex().tasks[0]!.data,
+              title: t001Title,
+            },
+            body: t001Body,
+          },
+          {
+            ...makeSampleProjectIndex().tasks[1]!,
+            body: '\n- [ ] Locked criterion\n',
+          },
+          {
+            ...makeSampleProjectIndex().tasks[2]!,
+            body: '\n- [x] Done criterion\n',
+          },
+        ],
+        archivedTasks: [
+          {
+            id: 'T-004',
+            fileName: 'T-004-archived.md',
+            relativePath: 'tasks/archive/T-004-archived.md',
+            archived: true,
+            editState: 'archived_readonly',
+            contentHash: 'hash-t004',
+            data: {
+              id: 'T-004',
+              title: 'Archived Task',
+              status: 'done',
+              priority: 'medium',
+              created: '2026-12-01',
+              updated: '2026-12-02',
+              completed: '2026-12-02',
+            },
+            body: '\n- [x] Archived criterion\n',
+          },
+        ],
+      });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: buildProject() });
+      }
+      if (url.startsWith('/api/projects/hangar/docs/')) {
+        const relPath = decodeURIComponent(
+          url.replace('/api/projects/hangar/docs/', ''),
+        );
+        if (!init?.method || init.method === 'GET') {
+          const entry = docStore.get(relPath);
+          return entry
+            ? jsonResponse({ relativePath: relPath, ...entry })
+            : jsonResponse({ error: 'Not found' }, 404);
+        }
+        if (init.method === 'PUT') {
+          if (conflictNextPut) {
+            conflictNextPut = false;
+            return jsonResponse({ error: 'Conflict' }, 409);
+          }
+          const body = JSON.parse(String(init.body)) as {
+            content: string;
+            expectedHash?: string;
+          };
+          savedPuts.push({
+            relPath,
+            content: body.content,
+            expectedHash: body.expectedHash,
+          });
+          t001Hash = `hash-t001-v${savedPuts.length + 1}`;
+          const titleMatch = /^title:\s*(.+)$/m.exec(body.content);
+          if (titleMatch?.[1]) {
+            t001Title = titleMatch[1].trim();
+          }
+          t001Body = body.content.split('---\n').slice(2).join('---\n');
+          docStore.set(relPath, { content: body.content, contentHash: t001Hash });
+          return jsonResponse({
+            relativePath: relPath,
+            contentHash: t001Hash,
+            created: false,
+          });
+        }
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    window.history.replaceState(null, '', '/projects/hangar');
+    render(<App />);
+
+    // 1. Unlocked task opens in slide-over drawer with live Block editor (metadata inputs hidden until Expand)
+    fireEvent.click(await screen.findByText('First Backlog Task'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('data-variant', 'drawer');
+    expect(
+      within(dialog).queryByLabelText('Edit task title'),
+    ).not.toBeInTheDocument();
+    expect(
+      await within(dialog).findByRole('textbox', {
+        name: 'Markdown editor for T-001',
+      }),
+    ).toBeInTheDocument();
+
+    const firstBox = (await within(dialog).findByRole('checkbox', {
+      name: 'First criterion',
+    })) as HTMLInputElement;
+    await waitFor(() => {
+      expect(firstBox).toBeEnabled();
+    });
+
+    // Clean toggle auto-saves via PUT with expectedHash without altering frontmatter or code fence
+    fireEvent.click(firstBox);
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(1);
+    });
+    expect(savedPuts[0]!.expectedHash).toBe('hash-t001');
+    expect(savedPuts[0]!.content).toContain('# Keep YAML comment');
+    expect(savedPuts[0]!.content).toContain('```md\n- [ ] Fenced checkbox untouched\n```');
+    expect(savedPuts[0]!.content).toContain('- [x] First criterion');
+    expect(savedPuts[0]!.content).toContain('- [ ] Second criterion');
+
+    // 2. Expand to modal editor, make draft dirty, collapse back to drawer, and toggle second checkbox as draft-only
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: 'Expand to full-width editor',
+      }),
+    );
+    expect(dialog).toHaveAttribute('data-variant', 'modal');
+    expect(dialog).toHaveAttribute('data-size', 'editor');
+    const titleInput = within(dialog).getByLabelText('Edit task title');
+    fireEvent.change(titleInput, { target: { value: 'Updated Backlog Title' } });
+
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: 'Collapse to slide-over inspector',
+      }),
+    );
+    expect(dialog).toHaveAttribute('data-variant', 'drawer');
+    expect(
+      within(dialog).queryByLabelText('Edit task title'),
+    ).not.toBeInTheDocument();
+
+    const secondBox = within(dialog).getByRole('checkbox', {
+      name: 'Second criterion',
+    }) as HTMLInputElement;
+    fireEvent.click(secondBox);
+    expect(secondBox.checked).toBe(true);
+    expect(savedPuts).toHaveLength(1);
+
+    // Explicit Save persists both edited title and draft checkbox toggle
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(savedPuts).toHaveLength(2);
+    });
+    expect(savedPuts[1]!.content).toContain('title: Updated Backlog Title');
+    expect(savedPuts[1]!.content).toContain('- [x] Second criterion');
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole('checkbox', { name: 'First criterion' }),
+      ).toBeEnabled();
+    });
+
+    // 3. 409 Conflict during clean checkbox auto-save surfaces reload banner
+    conflictNextPut = true;
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', { name: 'First criterion' }),
+    );
+    expect(
+      await within(dialog).findByText(/Conflict saving T-001/i),
+    ).toBeInTheDocument();
+
+    // Reload Latest from Disk clears conflict and restores disk state
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /Reload Latest from Disk/i }),
+    );
+    await waitFor(() => {
+      expect(
+        within(dialog).queryByText(/Conflict saving T-001/i),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      (
+        within(dialog).getByRole('checkbox', {
+          name: 'First criterion',
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+
+    // 4. Soft-locked (in_progress), done, and archived tasks keep preview checkboxes disabled
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(screen.getByText('Agent Working Task'));
+    const lockedBox = await screen.findByRole('checkbox', {
+      name: 'Locked criterion',
+    });
+    expect(lockedBox).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(screen.getByText('Ready To Archive'));
+    const doneBox = await screen.findByRole('checkbox', {
+      name: 'Done criterion',
+    });
+    expect(doneBox).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Archive/i }));
+    const archivedBox = await screen.findByRole('checkbox', {
+      name: 'Archived criterion',
+    });
+    expect(archivedBox).toBeDisabled();
+  });
+
+  it('navigates clickable depends_on pills on TaskCard and in TaskDetailDrawer across active and archived tasks with dirty guard', async () => {
+    const t001Raw =
+      '---\nid: T-001\ntitle: First Backlog Task\nstatus: not_started\npriority: high\ndepends_on: [T-002, T-004]\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\nTask 1 body.\n';
+    const t002Raw =
+      '---\nid: T-002\ntitle: Agent Working Task\nstatus: in_progress\npriority: medium\ncreated: 2026-12-08\nupdated: 2026-12-08\n---\n\nTask 2 body.\n';
+
+    const projectState = makeSampleProjectIndex({
+      tasks: [
+        {
+          ...makeSampleProjectIndex().tasks[0]!,
+          data: {
+            ...makeSampleProjectIndex().tasks[0]!.data,
+            depends_on: ['T-002', 'T-004'],
+          },
+        },
+        makeSampleProjectIndex().tasks[1]!,
+      ],
+      archivedTasks: [
+        {
+          id: 'T-004',
+          fileName: 'T-004-archived-dep.md',
+          relativePath: 'tasks/archive/T-004-archived-dep.md',
+          archived: true,
+          editState: 'archived_readonly',
+          contentHash: 'hash-t004',
+          data: {
+            id: 'T-004',
+            title: 'Archived Dependency Task',
+            status: 'done',
+            priority: 'medium',
+            created: '2026-12-01',
+            updated: '2026-12-02',
+            completed: '2026-12-02',
+          },
+          body: '\n## Goal\n\nArchived dependency details.\n',
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/projects') {
+        return jsonResponse({ projects: [makeSampleSummary()] });
+      }
+      if (url === '/api/projects/hangar') {
+        return jsonResponse({ project: projectState });
+      }
+      if (url === '/api/projects/hangar/docs/tasks%2FT-001-first-task.md') {
+        return jsonResponse({
+          relativePath: 'tasks/T-001-first-task.md',
+          content: t001Raw,
+          contentHash: 'hash-t001',
+        });
+      }
+      if (url === '/api/projects/hangar/docs/tasks%2FT-002-active-agent-task.md') {
+        return jsonResponse({
+          relativePath: 'tasks/T-002-active-agent-task.md',
+          content: t002Raw,
+          contentHash: 'hash-t002',
+        });
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    window.history.replaceState(null, '', '/projects/hangar');
+    render(<App />);
+
+    // 1. Click T-002 dependency pill on T-001 TaskCard -> opens T-002 directly
+    const t001Card = (await screen.findByText('First Backlog Task')).closest(
+      'article',
+    )!;
+    fireEvent.click(
+      within(t001Card).getByRole('button', { name: 'Open dependency T-002' }),
+    );
+    const activeDialog = await screen.findByRole('dialog');
+    expect(
+      within(activeDialog).getByRole('heading', {
+        name: /T-002 · Agent Working Task/,
+      }),
+    ).toBeInTheDocument();
+
+    // 2. Open T-001, dirty it, and click dependency pill inside TaskDetailDrawer -> prompts Discard/Keep guard
+    fireEvent.click(
+      within(activeDialog).getByRole('button', { name: 'Close dialog' }),
+    );
+    fireEvent.click(screen.getByText('First Backlog Task'));
+    const t001Dialog = screen.getByRole('dialog');
+    fireEvent.click(
+      await within(t001Dialog).findByRole('button', {
+        name: 'Expand to full-width editor',
+      }),
+    );
+    fireEvent.change(within(t001Dialog).getByLabelText('Edit task title'), {
+      target: { value: 'Dirty Title' },
+    });
+
+    fireEvent.click(
+      within(t001Dialog).getByRole('button', { name: 'Open dependency T-002' }),
+    );
+    expect(
+      within(t001Dialog).getByText(
+        /Unsaved changes will be lost if you switch to T-002\./i,
+      ),
+    ).toBeInTheDocument();
+
+    // Keep Editing preserves T-001 draft
+    fireEvent.click(
+      within(t001Dialog).getByRole('button', { name: 'Keep Editing' }),
+    );
+    expect(
+      (
+        within(t001Dialog).getByLabelText(
+          'Edit task title',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('Dirty Title');
+
+    // Discard Changes switches directly to T-002 in the inspector
+    fireEvent.click(
+      within(t001Dialog).getByRole('button', { name: 'Open dependency T-002' }),
+    );
+    fireEvent.click(
+      within(t001Dialog).getByRole('button', { name: 'Discard Changes' }),
+    );
+    expect(
+      await within(screen.getByRole('dialog')).findByRole('heading', {
+        name: /T-002 · Agent Working Task/,
+      }),
+    ).toBeInTheDocument();
+
+    // 3. Re-open clean T-001 and click archived dependency pill T-004 -> closes drawer and jumps to Archive tab
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(screen.getByText('First Backlog Task'));
+    const cleanDialog = screen.getByRole('dialog');
+    fireEvent.click(
+      within(cleanDialog).getByRole('button', {
+        name: 'Open archived dependency T-004',
+      }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Archived Dependency Task' }),
     ).toBeInTheDocument();
   });
 });

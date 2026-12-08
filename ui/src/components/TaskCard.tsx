@@ -3,6 +3,7 @@ import { Archive, Link2, Lock, Unlock } from 'lucide-react';
 import type {
   HandoffProjectContext,
   IndexedTask,
+  TaskRefSummary,
   TaskStatus,
 } from '../types/hub';
 import { formatTaskStatusLabel } from '../utils/format';
@@ -16,6 +17,8 @@ interface TaskCardProps {
   isBusy: boolean;
   onUnlock: (taskId: string) => void;
   onOpenDetail: (task: IndexedTask) => void;
+  onOpenTaskById?: (taskId: string) => void;
+  resolveTaskRef?: (taskId: string) => TaskRefSummary | null;
   onMoveStatus: (task: IndexedTask, status: TaskStatus) => Promise<void>;
   onRequestArchive: (task: IndexedTask) => void;
   onDragStartTask: (e: DragEvent<HTMLElement>, task: IndexedTask) => void;
@@ -35,6 +38,8 @@ export function TaskCard({
   isBusy,
   onUnlock,
   onOpenDetail,
+  onOpenTaskById,
+  resolveTaskRef,
   onMoveStatus,
   onRequestArchive,
   onDragStartTask,
@@ -116,15 +121,47 @@ export function TaskCard({
               #{tag}
             </span>
           ))}
-          {task.data.depends_on && task.data.depends_on.length > 0 ? (
-            <span
-              title={`Depends on: ${task.data.depends_on.join(', ')}`}
-              className="inline-flex items-center gap-0.5 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
-            >
-              <Link2 className="h-2.5 w-2.5" />
-              {task.data.depends_on.join(', ')}
-            </span>
-          ) : null}
+          {task.data.depends_on && task.data.depends_on.length > 0
+            ? task.data.depends_on.map((depId) => {
+                const refInfo = resolveTaskRef?.(depId) ?? null;
+                const tooltip = refInfo
+                  ? refInfo.archived
+                    ? `Depends on ${refInfo.id}: ${refInfo.title} (archived)`
+                    : `Depends on ${refInfo.id}: ${refInfo.title}`
+                  : `Depends on ${depId}`;
+                return onOpenTaskById ? (
+                  <button
+                    key={depId}
+                    type="button"
+                    draggable={false}
+                    onDragStart={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenTaskById(depId);
+                    }}
+                    title={tooltip}
+                    aria-label={
+                      refInfo?.archived
+                        ? `Open archived dependency ${depId}`
+                        : `Open dependency ${depId}`
+                    }
+                    className="inline-flex items-center gap-0.5 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] hover:underline"
+                  >
+                    <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                    {depId}
+                  </button>
+                ) : (
+                  <span
+                    key={depId}
+                    title={tooltip}
+                    className="inline-flex items-center gap-0.5 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
+                  >
+                    <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                    {depId}
+                  </span>
+                );
+              })
+            : null}
         </div>
       ) : null}
 

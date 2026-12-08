@@ -4,10 +4,11 @@ import {
   ArchiveRestore,
   Calendar,
   GitCommitHorizontal,
+  Link2,
   Lock,
   Search,
 } from 'lucide-react';
-import type { IndexedTask } from '../types/hub';
+import type { IndexedTask, TaskRefSummary } from '../types/hub';
 import { PriorityBadge } from './Badges';
 import { MarkdownView } from './MarkdownView';
 
@@ -20,6 +21,8 @@ interface ArchiveTabProps {
   focusKey?: string | null;
   onRequestUnarchive: (task: IndexedTask) => void;
   onNavigateRelative?: (href: string) => boolean;
+  onOpenTaskById?: (taskId: string) => void;
+  resolveTaskRef?: (taskId: string) => TaskRefSummary | null;
 }
 
 function parseTaskNum(id: string): number {
@@ -54,6 +57,8 @@ export function ArchiveTab({
   focusKey,
   onRequestUnarchive,
   onNavigateRelative,
+  onOpenTaskById,
+  resolveTaskRef,
 }: ArchiveTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [milestoneFilter, setMilestoneFilter] = useState('all');
@@ -354,6 +359,44 @@ export function ArchiveTab({
                 <span className="font-mono text-[11px]">
                   {selectedTask.relativePath}
                 </span>
+                {selectedTask.data.depends_on?.length ? (
+                  <span className="inline-flex flex-wrap items-center gap-1">
+                    <span>· Depends on</span>
+                    {selectedTask.data.depends_on.map((depId) => {
+                      const refInfo = resolveTaskRef?.(depId) ?? null;
+                      const tooltip = refInfo
+                        ? refInfo.archived
+                          ? `${refInfo.id}: ${refInfo.title} (archived)`
+                          : `${refInfo.id}: ${refInfo.title}`
+                        : `Open ${depId}`;
+                      return onOpenTaskById ? (
+                        <button
+                          key={depId}
+                          type="button"
+                          onClick={() => onOpenTaskById(depId)}
+                          title={tooltip}
+                          aria-label={
+                            refInfo?.archived
+                              ? `Open archived dependency ${depId}`
+                              : `Open dependency ${depId}`
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                        >
+                          <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                          {depId}
+                        </button>
+                      ) : (
+                        <span
+                          key={depId}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]"
+                        >
+                          <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                          {depId}
+                        </span>
+                      );
+                    })}
+                  </span>
+                ) : null}
               </div>
             </header>
 

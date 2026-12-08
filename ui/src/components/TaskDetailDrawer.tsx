@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Archive, ArchiveRestore, Lock, Unlock } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  Link2,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Unlock,
+} from 'lucide-react';
 import { parseDocument, stringify } from 'yaml';
 import { ApiError, hubApi } from '../api/client';
 import type {
   HandoffProjectContext,
   IndexedTask,
   Priority,
+  TaskRefSummary,
   TaskStatus,
 } from '../types/hub';
 import { formatTaskStatusLabel } from '../utils/format';
@@ -16,6 +25,7 @@ import {
   splitFrontmatter,
 } from '../utils/frontmatter';
 import { isSaveShortcut } from '../utils/keyboard';
+import { toggleMarkdownCheckbox } from '../utils/markdownChecklists';
 import { PriorityBadge, TaskStatusBadge } from './Badges';
 import { CopyHandoffButton } from './CopyHandoffButton';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -38,6 +48,8 @@ interface TaskDetailDrawerProps {
   onRequestUnarchive?: (task: IndexedTask) => void;
   onReloadProject: () => Promise<void>;
   onNavigateRelative?: (href: string) => boolean;
+  onOpenTaskById?: (taskId: string) => void;
+  resolveTaskRef?: (taskId: string) => TaskRefSummary | null;
 }
 
 const STATUS_OPTIONS: TaskStatus[] = [
@@ -73,8 +85,11 @@ export function TaskDetailDrawer({
   onRequestUnarchive,
   onReloadProject,
   onNavigateRelative,
+  onOpenTaskById,
+  resolveTaskRef,
 }: TaskDetailDrawerProps) {
   const toast = useToast();
+  const [isExpanded, setIsExpanded] = useState(false);
   const [baselineRaw, setBaselineRaw] = useState('');
   const [baselineHash, setBaselineHash] = useState('');
   const [baselineBody, setBaselineBody] = useState('');
@@ -91,6 +106,8 @@ export function TaskDetailDrawer({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
   const [externalUpdateNotice, setExternalUpdateNotice] = useState(false);
+  const [pendingTaskJump, setPendingTaskJump] = useState<string | null>(null);
+  const [checklistStatus, setChecklistStatus] = useState('');
 
   const loadedTaskIdRef = useRef<string | null>(null);
 
@@ -133,16 +150,18 @@ export function TaskDetailDrawer({
     [applyLoadedTask, projectId],
   );
 
-  const isDirty = task
-    ? rawYamlMode
-      ? rawDraft !== baselineRaw
-      : bodyDraft !== baselineBody ||
-        titleDraft !== task.data.title ||
-        statusDraft !== task.data.status ||
-        priorityDraft !== task.data.priority ||
-        milestoneDraft !== (task.data.milestone ?? '') ||
-        tagsDraft !== (task.data.tags ?? []).join(', ')
-    : false;
+  const isLoadedCurrentTask = Boolean(task && loadedTaskIdRef.current === task.id);
+  const isDirty =
+    task && isLoadedCurrentTask
+      ? rawYamlMode
+        ? rawDraft !== baselineRaw
+        : bodyDraft !== baselineBody ||
+          titleDraft !== task.data.title ||
+          statusDraft !== task.data.status ||
+          priorityDraft !== task.data.priority ||
+          milestoneDraft !== (task.data.milestone ?? '') ||
+          tagsDraft !== (task.data.tags ?? []).join(', ')
+      : false;
 
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
@@ -151,6 +170,9 @@ export function TaskDetailDrawer({
     if (!task) {
       loadedTaskIdRef.current = null;
       setRawYamlMode(false);
+      setIsExpanded(false);
+      setPendingTaskJump(null);
+      setChecklistStatus('');
       return;
     }
 
@@ -158,6 +180,21 @@ export function TaskDetailDrawer({
     if (!isSameTask) {
       loadedTaskIdRef.current = task.id;
       setRawYamlMode(false);
+      setPendingTaskJump(null);
+      setChecklistStatus('');
+      setBaselineRaw('');
+      setBaselineHash('');
+      setBaselineBody(task.body);
+      setTitleDraft(task.data.title);
+      setStatusDraft(task.data.status);
+      setPriorityDraft(task.data.priority);
+      setMilestoneDraft(task.data.milestone ?? '');
+      setTagsDraft((task.data.tags ?? []).join(', '));
+      setBodyDraft(task.body);
+      setRawDraft('');
+      setSaveError(null);
+      setConflictMessage(null);
+      setExternalUpdateNotice(false);
       void loadFromDisk(task);
       return;
     }
@@ -320,6 +357,102 @@ export function TaskDetailDrawer({
     }
   };
 
+  const handleToggleCheckbox = async (
+    checkboxIndex: number,
+    nextChecked: boolean,
+  ) => {
+    if (
+      !task ||
+      isReadOnly ||
+      rawYamlMode ||
+      saving ||
+      loadingDoc ||
+      !baselineRaw
+    ) {
+      return;
+    }
+
+    const previousBody = bodyDraft;
+    const toggled = toggleMarkdownCheckbox(
+      previousBody,
+      checkboxIndex,
+      nextChecked,
+    );
+    if (!toggled.changed) {
+      return;
+    }
+
+    if (isDirty) {
+      setBodyDraft(toggled.content);
+      setChecklistStatus(
+        `Updated checklist item ${checkboxIndex + 1} in draft (unsaved).`,
+      );
+      return;
+    }
+
+    setBodyDraft(toggled.content);
+    setSaving(true);
+    setSaveError(null);
+    setConflictMessage(null);
+    setChecklistStatus(`Saving checklist update in ${task.id}…`);
+
+    try {
+      const nextContent = patchContractDocument(baselineRaw, {
+        patch: {
+          updated: formatLocalIsoDate(),
+        },
+        body: toggled.content,
+      });
+
+      const res = await hubApi.putDoc(projectId, task.relativePath, {
+        content: nextContent,
+        expectedHash: baselineHash || task.contentHash,
+      });
+
+      setBaselineRaw(nextContent);
+      setBaselineHash(res.contentHash);
+      setBaselineBody(toggled.content);
+      setRawDraft(nextContent);
+      setExternalUpdateNotice(false);
+      setChecklistStatus(`Saved checklist update in ${task.id}.`);
+      await onReloadProject();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictMessage(
+          `Conflict saving ${task.id}: the file changed on disk (likely updated by an agent). Reload the latest version before saving.`,
+        );
+        setChecklistStatus(`Conflict saving checklist update in ${task.id}.`);
+      } else {
+        setBodyDraft(previousBody);
+        const msg =
+          err instanceof Error ? err.message : `Failed to save ${task.id}.`;
+        setSaveError(msg);
+        setChecklistStatus(`Failed to save checklist update in ${task.id}.`);
+        toast.error(`Failed to save ${task.id}`, msg);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleExpand = () => {
+    if (isExpanded && rawYamlMode && !isDirty) {
+      setRawYamlMode(false);
+    }
+    setIsExpanded((prev) => !prev);
+  };
+
+  const handleClickDependency = (depId: string) => {
+    if (!onOpenTaskById) {
+      return;
+    }
+    if (isDirty) {
+      setPendingTaskJump(depId);
+      return;
+    }
+    onOpenTaskById(depId);
+  };
+
   const readOnlyBanner = task ? (
     editState === 'archived_readonly' ? (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
@@ -361,12 +494,67 @@ export function TaskDetailDrawer({
     ) : null
   ) : null;
 
+  const headerActions = task ? (
+    <button
+      type="button"
+      onClick={handleToggleExpand}
+      aria-label={
+        isExpanded
+          ? 'Collapse to slide-over inspector'
+          : isReadOnly
+            ? 'Expand inspector width'
+            : 'Expand to full-width editor'
+      }
+      title={
+        isExpanded
+          ? 'Collapse to slide-over inspector'
+          : isReadOnly
+            ? 'Expand inspector width'
+            : 'Expand to full-width editor'
+      }
+      className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+    >
+      {isExpanded ? (
+        <>
+          <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Collapse</span>
+        </>
+      ) : (
+        <>
+          <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{isReadOnly ? 'Expand' : 'Edit'}</span>
+        </>
+      )}
+    </button>
+  ) : undefined;
+
+  const inspectorCheckboxesDisabled =
+    saving || isBusy || loadingDoc || !baselineRaw || rawYamlMode;
+  const showFullEditor = isExpanded && !isReadOnly;
+
   return (
     <ModalDialog
       open={task !== null}
       onClose={onClose}
       size="editor"
+      variant={isExpanded ? 'modal' : 'drawer'}
+      headerActions={headerActions}
       hasUnsavedChanges={isDirty}
+      confirmDiscardPrompt={
+        pendingTaskJump
+          ? {
+              message: `Unsaved changes will be lost if you switch to ${pendingTaskJump}.`,
+              onConfirm: () => {
+                const targetId = pendingTaskJump;
+                setPendingTaskJump(null);
+                onOpenTaskById?.(targetId);
+              },
+              onCancel: () => {
+                setPendingTaskJump(null);
+              },
+            }
+          : null
+      }
       title={task ? `${task.id} · ${task.data.title}` : 'Task Details'}
       subtitle={task ? task.relativePath : undefined}
     >
@@ -458,7 +646,7 @@ export function TaskDetailDrawer({
             </div>
           </div>
 
-          {!isReadOnly && !rawYamlMode ? (
+          {showFullEditor && !rawYamlMode ? (
             <div className="grid gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2">
               <label className="block text-[11px] font-medium text-[var(--text-secondary)] sm:col-span-2">
                 Title
@@ -496,14 +684,59 @@ export function TaskDetailDrawer({
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-            <span>
-              Created {task.data.created} · Updated {task.data.updated}
-              {task.data.depends_on?.length
-                ? ` · Depends on ${task.data.depends_on.join(', ')}`
-                : ''}
-            </span>
-            {loadingDoc ? <span>Syncing latest file…</span> : null}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                Created {task.data.created} · Updated {task.data.updated}
+              </span>
+              {task.data.depends_on?.length ? (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <span>· Depends on</span>
+                  {task.data.depends_on.map((depId) => {
+                    const refInfo = resolveTaskRef?.(depId) ?? null;
+                    const tooltip = refInfo
+                      ? refInfo.archived
+                        ? `${refInfo.id}: ${refInfo.title} (archived)`
+                        : `${refInfo.id}: ${refInfo.title}`
+                      : `Open ${depId}`;
+                    return onOpenTaskById ? (
+                      <button
+                        key={depId}
+                        type="button"
+                        onClick={() => handleClickDependency(depId)}
+                        title={tooltip}
+                        aria-label={
+                          refInfo?.archived
+                            ? `Open archived dependency ${depId}`
+                            : `Open dependency ${depId}`
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                      >
+                        <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                        {depId}
+                      </button>
+                    ) : (
+                      <span
+                        key={depId}
+                        className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]"
+                      >
+                        <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                        {depId}
+                      </span>
+                    );
+                  })}
+                </span>
+              ) : null}
+            </div>
+            {loadingDoc ? (
+              <span>Syncing latest file…</span>
+            ) : saving ? (
+              <span>Saving…</span>
+            ) : null}
           </div>
+
+          <p role="status" className="sr-only">
+            {checklistStatus}
+          </p>
 
           <MarkdownEditor
             projectId={projectId}
@@ -521,7 +754,7 @@ export function TaskDetailDrawer({
             isDirty={isDirty}
             readOnly={isReadOnly}
             readOnlyBanner={readOnlyBanner}
-            defaultViewMode={isReadOnly ? 'preview' : 'split'}
+            defaultViewMode="block"
             rawYamlSupported={!isReadOnly}
             rawYamlMode={rawYamlMode}
             onToggleRawYaml={handleToggleRawYaml}
@@ -530,6 +763,10 @@ export function TaskDetailDrawer({
             onReloadFromDisk={() => loadFromDisk(task)}
             externalUpdateNotice={externalUpdateNotice}
             onNavigateRelative={onNavigateRelative}
+            onToggleCheckbox={
+              !rawYamlMode ? handleToggleCheckbox : undefined
+            }
+            checkboxesDisabled={inspectorCheckboxesDisabled}
             ariaLabel={`Markdown editor for ${task.id}`}
           />
         </div>
